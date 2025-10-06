@@ -39,7 +39,8 @@ Runnable Bun/TypeScript monorepo implementing **VERIFY → REVIEW stages only** 
 
 **Documentation hierarchy:**
 - `CLAUDE.md` - **This file** - Project context and overview (read this first)
-- `DEV_PLAN.md` - **Development plan + daily workflows** ← Start here for implementation
+- `IMPLEMENTATION_GUIDE.md` - ✅ **Step-by-step build guide** ← Start here to build Phase 1 (4-5 hours)
+- `DEV_PLAN.md` - **Development plan + daily workflows** ← Reference for architecture details
 - `DEV_PLAN_CODEX_VALIDATION.md` - ✅ **Codex CLI validated integration guide** (models, commands, patterns)
 - `doc.md` - Complete architecture specification with TypeScript code (~72k tokens)
 - `doc2.md` - Runnable vertical slice spec (VERIFY/REVIEW validation) (~23k tokens)
