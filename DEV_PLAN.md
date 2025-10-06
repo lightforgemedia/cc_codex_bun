@@ -89,21 +89,81 @@ bun test                                  # run test suites
 
 ### **Phase 1: Core Infrastructure (Current)**
 
+#### 1.0 Prerequisites Checklist
+
+**Before starting, ensure you have:**
+- [ ] Bun installed (`brew install oven-sh/bun/bun`)
+- [ ] Codex CLI installed (`brew install codex`)
+- [ ] Playwright installed (`npx playwright install --with-deps`)
+- [ ] GitHub CLI installed and authenticated (`brew install gh && gh auth login`)
+- [ ] Git repository initialized with remote
+- [ ] API keys ready:
+  - [ ] `ANTHROPIC_API_KEY` (Claude SDK - Max plan)
+  - [ ] `CODEX_API_KEY` (from Codex dashboard)
+
+**Initial setup:**
+```bash
+# 1. Authenticate Codex CLI (stores credentials in ~/.codex/config.toml)
+codex login
+
+# 2. Verify authentication
+codex --version  # Should show: codex-cli 0.42.0
+cat ~/.codex/config.toml | grep model  # Should show: model = "gpt-5-codex"
+
+# 3. Set up GitHub CLI for escalation comments
+gh auth login
+gh auth status
+# gh repo set-default <owner/repo>  # Run after repo exists
+
+# 4. Export environment variables (add to ~/.zshrc or ~/.bashrc)
+export ANTHROPIC_API_KEY=sk-ant-...
+export CODEX_API_KEY=sk-codex-...
+export CLAUDE_VISION_MODEL=claude-3-5-sonnet-latest  # Optional
+
+# 5. Create workspace directories
+mkdir -p .codex-rollouts notes/codex examples/wordsearch
+```
+
+**Time estimate:** 15-20 minutes (one-time setup)
+
 #### 1.1 Monorepo Setup
 ```bash
-# Structure from doc2.md
+# Structure from doc2.md (lines 22-55)
 cc_codex_bun/
 ├─ apps/
 │  └─ agent-loop/          # Main orchestrator
+│     ├─ src/
+│     │  ├─ main.ts
+│     │  └─ setup/plugin-registry.ts
+│     ├─ package.json
+│     └─ tsconfig.json
 ├─ packages/
 │  ├─ core/                # Types, policy, state machine
+│  │  ├─ src/types.ts
+│  │  ├─ src/policy.ts
+│  │  └─ package.json
 │  ├─ plugins/             # Validator/implementer plugins
+│  │  ├─ src/visual-validation.ts
+│  │  ├─ src/devtools-inspector.ts
+│  │  ├─ src/escalation-gate.ts
+│  │  └─ package.json
 │  ├─ render/              # Playwright helpers
-│  └─ ai/                  # Claude SDK wrappers
+│  │  ├─ src/screenshot.ts
+│  │  ├─ src/cli.ts        # CLI wrapper for testing
+│  │  └─ package.json
+│  └─ ai/                  # Claude SDK + Codex CLI wrappers
+│     ├─ src/claude.ts
+│     ├─ src/codex.ts
+│     └─ package.json
 ├─ .claude/
 │  └─ mcp.json             # MCP server config
+├─ .codex-rollouts/        # Codex telemetry output
+├─ notes/codex/            # Captured delegation transcripts
+├─ examples/wordsearch/    # Test fixtures
 └─ package.json            # Bun workspace root
 ```
+
+**Time estimate:** 30-45 minutes (includes creating all package.json files)
 
 **Commands:**
 ```bash
@@ -111,7 +171,7 @@ cc_codex_bun/
 bun install
 npx playwright install --with-deps
 
-# Start MCP DevTools server
+# Start MCP DevTools server (separate terminal)
 npx chrome-devtools-mcp@latest --port 3939
 
 # Development mode (watch)
@@ -122,6 +182,10 @@ bun run start
 
 # Tests
 bun test
+
+# CLI tools for validation
+bun run render examples/wordsearch/page.html  # Test Playwright
+bun run validate examples/wordsearch/page.html  # Run validators
 ```
 
 **Daily tasks:**
