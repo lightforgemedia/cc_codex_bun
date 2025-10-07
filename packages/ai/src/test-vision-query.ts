@@ -3,7 +3,7 @@
  * Test Claude Agent SDK vision analysis with query() function
  */
 
-import { claudeVisionAnalyzePng } from "./claude.ts";
+import { claudeVisionAnalyzePng } from "./claude";
 import * as fs from "node:fs/promises";
 
 async function testVisionQuery() {
@@ -25,8 +25,19 @@ async function testVisionQuery() {
     );
 
     console.log("   ✓ Received response");
-    console.log("\n3. Response:");
-    console.log(JSON.stringify(response, null, 2));
+
+    if (!response.success) {
+      console.error("\n❌ Analysis failed!");
+      console.error("Error:", response.error);
+      console.error("Responses:", JSON.stringify(response.responses, null, 2));
+      process.exit(1);
+    }
+
+    console.log("\n3. Analysis Result:");
+    console.log("Text Content:");
+    console.log(response.textContent);
+    console.log("\n4. Full Message:");
+    console.log(JSON.stringify(response.message, null, 2));
 
     console.log("\n✅ Test completed successfully!\n");
   } catch (error) {

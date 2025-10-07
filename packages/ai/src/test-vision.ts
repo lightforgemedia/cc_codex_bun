@@ -22,16 +22,14 @@ try {
   // Call Claude Vision API
   const result = await claudeVisionAnalyzePng(pngBase64, prompt);
 
-  console.log("Claude's Analysis:");
-  console.log("------------------");
-
-  // Extract text from the response
-  for (const block of result.content) {
-    if (block.type === "text") {
-      console.log(block.text);
-    }
+  if (!result.success) {
+    console.error("Vision analysis failed:", result.error);
+    process.exit(1);
   }
 
+  console.log("Claude's Analysis:");
+  console.log("------------------");
+  console.log(result.textContent);
   console.log("");
   console.log("✅ Vision API working!");
 } catch (error) {
