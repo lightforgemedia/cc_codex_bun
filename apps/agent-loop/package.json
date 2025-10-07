@@ -1,0 +1,15 @@
+{
+  "name": "agent-loop",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/main.ts",
+    "dev": "bun run --watch src/main.ts"
+  },
+  "dependencies": {
+    "@adls/core": "workspace:*",
+    "@adls/ai": "workspace:*",
+    "@adls/render": "workspace:*",
+    "@adls/plugins": "workspace:*"
+  }
+}

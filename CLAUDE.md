@@ -57,7 +57,7 @@ Runnable Bun/TypeScript monorepo implementing **VERIFY → REVIEW stages only** 
 
 ### **Agent & AI**
 - **Claude Code** - Primary development CLI (you are running this now)
-- **Claude SDK** (`@anthropic-ai/sdk`) - Programmatic API access (Max plan)
+- **Claude Agent SDK** (`@anthropic-ai/claude-agent-sdk`) - Uses Claude session credentials for programmatic access
 - **Codex CLI** (`codex` CLI) - Secondary agent for delegated tasks, cross-agent validation, and rapid prototyping
 - **chrome-devtools-mcp@latest** - MCP server for agent-based validation and test development
 

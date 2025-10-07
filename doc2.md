@@ -205,18 +205,31 @@ packages/ai/package.json
     "./codex": "./src/codex.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.25.0"
+    "@anthropic-ai/claude-agent-sdk": "^0.1.0"
   }
 }
 
 
 packages/ai/src/claude.ts
 
-import Anthropic from "@anthropic-ai/sdk";
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });
+let claudeClient: Promise<any> | null = null;
+
+async function getClaudeClient(): Promise<any> {
+  if (!claudeClient) {
+    claudeClient = (async () => {
+      const sdk: any = await import("@anthropic-ai/claude-agent-sdk");
+      if (typeof sdk.createClaudeClient === "function") return sdk.createClaudeClient();
+      if (sdk.ClaudeCode?.create) return sdk.ClaudeCode.create();
+      if (typeof sdk.default === "function") return sdk.default();
+      throw new Error("Claude Agent SDK client factory not found");
+    })();
+  }
+  return claudeClient;
+}
 
 export async function claudeVisionAnalyzePng(pngBase64: string, prompt: string) {
-  const msg = await anthropic.messages.create({
+  const client = await getClaudeClient();
+  return client.messages.create({
     model: process.env.CLAUDE_VISION_MODEL ?? "claude-3-5-sonnet-latest",
     max_tokens: 800,
     messages: [{
@@ -227,7 +240,6 @@ export async function claudeVisionAnalyzePng(pngBase64: string, prompt: string) 
       ]
     }]
   });
-  return msg;
 }
 
 

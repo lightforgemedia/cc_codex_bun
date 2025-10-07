@@ -48,20 +48,16 @@ gh auth status
 
 ### 3. Environment Variables
 ```bash
-# Add to ~/.zshrc or ~/.bashrc
+# Optional: Override Claude vision model
 cat >> ~/.zshrc <<'EOF'
-export ANTHROPIC_API_KEY=sk-ant-...
-export CODEX_API_KEY=sk-codex-...
 export CLAUDE_VISION_MODEL=claude-3-5-sonnet-latest
 EOF
 
 # Reload shell
 source ~/.zshrc
-
-# Verify
-echo $ANTHROPIC_API_KEY  # Should show key
-echo $CODEX_API_KEY      # Should show key
 ```
+
+**Note:** No API keys needed. Authentication uses Pro/Max plans (flat-rate pricing).
 
 ### 4. Create Workspace
 ```bash
@@ -279,7 +275,7 @@ bun add @anthropic-ai/sdk --cwd packages/ai
 
 ```typescript
 import Anthropic from "@anthropic-ai/sdk";
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });
+const anthropic = new Anthropic(); // Uses Max plan authentication
 
 export async function claudeVisionAnalyzePng(pngBase64: string, prompt: string) {
   const msg = await anthropic.messages.create({

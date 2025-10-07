@@ -24,7 +24,7 @@ Build an autonomous agent system that processes GitHub issues from creation thro
 
 ### **Agent & AI**
 - **Claude Code** - Primary development CLI (this tool)
-- **Claude SDK** (`@anthropic-ai/sdk`) - Programmatic API access (Max plan)
+- **Claude Agent SDK** (`@anthropic-ai/claude-agent-sdk`) - Reuses Claude Code credentials for programmatic access
 - **Codex CLI** (`codex` CLI) - Secondary agent for cross-validation, delegated code/test generation, and multi-agent workflows
 - **chrome-devtools-mcp@latest** - MCP server for agent-based validation and test development
 
@@ -387,57 +387,52 @@ class OrchestrationEngine {
 
 ---
 
-## Claude SDK Integration
+## Claude Agent SDK Integration
 
-### Setup
 ```typescript
 // packages/ai/src/claude.ts
-import Anthropic from "@anthropic-ai/sdk";
+let claudeClientPromise: Promise<any> | null = null;
 
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY!
-});
+async function getClaudeClient(): Promise<any> {
+  if (!claudeClientPromise) {
+    claudeClientPromise = (async () => {
+      const sdk: any = await import("@anthropic-ai/claude-agent-sdk");
+      if (typeof sdk.createClaudeClient === "function") return sdk.createClaudeClient();
+      if (sdk.ClaudeCode?.create) return sdk.ClaudeCode.create();
+      if (typeof sdk.default === "function") return sdk.default();
+      throw new Error("Claude Agent SDK client factory not found");
+    })();
+  }
+  return claudeClientPromise;
+}
 
 // Vision analysis for visual validation
 export async function claudeVisionAnalyzePng(
   pngBase64: string,
   prompt: string
 ) {
-  const msg = await anthropic.messages.create({
+  const client = await getClaudeClient();
+  return client.messages.create({
     model: process.env.CLAUDE_VISION_MODEL ?? "claude-3-5-sonnet-latest",
     max_tokens: 800,
     messages: [{
       role: "user",
       content: [
-        {
-          type: "image",
-          source: {
-            type: "base64",
-            media_type: "image/png",
-            data: pngBase64
-          }
-        },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: pngBase64 } },
         { type: "text", text: prompt }
       ]
     }]
   });
-  return msg;
 }
 
 // Code generation for IMPLEMENT stage
-export async function claudeCodeGen(
-  prompt: string,
-  context: { files?: string[]; previousAttempts?: string[] }
-) {
-  const msg = await anthropic.messages.create({
+export async function claudeCodeGen(prompt: string) {
+  const client = await getClaudeClient();
+  return client.messages.create({
     model: "claude-3-5-sonnet-latest",
     max_tokens: 4096,
-    messages: [{
-      role: "user",
-      content: prompt
-    }]
+    messages: [{ role: "user", content: prompt }]
   });
-  return msg;
 }
 ```
 

@@ -1,0 +1,25 @@
+{
+  "name": "adls",
+  "version": "0.1.0",
+  "description": "Autonomous Development Loop System - AI agents for autonomous GitHub issue processing",
+  "type": "module",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "bun run --filter='*' build",
+    "dev": "bun run --filter='apps/*' dev",
+    "start": "bun run --filter='apps/agent-loop' start",
+    "test": "bun test",
+    "render": "bun run packages/render/src/cli.ts",
+    "validate": "bun run --filter='apps/agent-loop' start",
+    "postinstall": "playwright install --with-deps chromium"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.19",
+    "playwright": "^1.56.0",
+    "typescript": "^5.9.3"
+  }
+}

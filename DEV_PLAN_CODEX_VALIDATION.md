@@ -21,12 +21,11 @@ model_reasoning_effort = "high"
 ```
 
 ### Available Models
-| Model | Use Case | Speed | Quality |
-|-------|----------|-------|---------|
-| `gpt-5-codex` | Default (high reasoning) | Moderate | Highest |
-| `gpt-4.1` | Standard reasoning | Fast | High |
-| `gpt-4.1-mini` | Lightweight tasks | Fastest | Good |
-| `o3` | Alternative model | Varies | High |
+| Model | Use Case | Speed | Quality | Status |
+|-------|----------|-------|---------|--------|
+| `gpt-5-codex` | Default (high reasoning) | Moderate | Highest | ✅ Validated |
+
+**Note:** Only `gpt-5-codex` is currently supported. Other models (`gpt-4.1`, `gpt-4.1-mini`, `o3`) return "Unsupported model" errors.
 
 ---
 
@@ -40,8 +39,8 @@ codex exec \
   --skip-git-repo-check \
   "Return 'Codex CLI OK.'"
 
-# Use fast model for quick tasks
-codex exec --model gpt-4.1-mini \
+# All tasks use gpt-5-codex (only supported model)
+codex exec \
   -c telemetry.rollout_recorder.path="$(pwd)/.codex-rollouts" \
   --skip-git-repo-check \
   "Generate Playwright assertion for .puzzle-grid"
@@ -56,7 +55,7 @@ codex exec --json \
   "Summarize VERIFY checklist"
 
 # Alternative experimental JSON flag
-codex exec --experimental-json --model gpt-4.1 \
+codex exec --experimental-json \
   -c telemetry.rollout_recorder.path="$(pwd)/.codex-rollouts" \
   --skip-git-repo-check \
   "Return structured VERIFY plan"
@@ -65,7 +64,7 @@ codex exec --experimental-json --model gpt-4.1 \
 ### Context via Stdin
 ```bash
 # Pipe context to Codex
-cat diff.patch | codex exec --model gpt-4.1 \
+cat diff.patch | codex exec \
   -c telemetry.rollout_recorder.path="$(pwd)/.codex-rollouts" \
   --skip-git-repo-check -
 
@@ -106,7 +105,7 @@ echo "Generate Playwright test for KDP margin validation:
 - Check .puzzle-grid has margins ≥36px
 - Check .word-list has margins ≥36px
 - Assert no console errors
-" | codex exec --model gpt-4.1-mini \
+" | codex exec \
   -c telemetry.rollout_recorder.path="$(pwd)/.codex-rollouts" \
   --skip-git-repo-check - > notes/codex/margin-test-gen.ts
 
@@ -126,7 +125,7 @@ codex exec --model gpt-5-codex --json \
 ### Pattern 4: Parallel Subtask Delegation
 ```bash
 # Claude orchestrates architecture, Codex handles focused subtask
-codex exec --model gpt-4.1 \
+codex exec \
   -c telemetry.rollout_recorder.path="$(pwd)/.codex-rollouts" \
   --skip-git-repo-check \
   "Generate Playwright page.evaluate() snippet to measure element bounding box and check safe-area margins (≥36px). Return TypeScript code only." \
@@ -178,7 +177,7 @@ export async function codexVisionAnalyzePng(
 
   return runCodex([
     "responses.create",
-    "--model", process.env.CODEX_VISION_MODEL ?? "gpt-4.1-mini",
+    "--model", process.env.CODEX_MODEL ?? "gpt-5-codex",
     "--json"
   ], JSON.stringify(payload));
 }
@@ -187,7 +186,7 @@ export async function codexTextResponse(prompt: string) {
   const payload = { input: [{ role: "user", content: prompt }] };
   return runCodex([
     "responses.create",
-    "--model", process.env.CODEX_MODEL ?? "gpt-4.1",
+    "--model", process.env.CODEX_MODEL ?? "gpt-5-codex",
     "--json"
   ], JSON.stringify(payload));
 }
@@ -195,18 +194,19 @@ export async function codexTextResponse(prompt: string) {
 
 ---
 
-## Environment Variables
+## Authentication
 
+**No API keys required.** Everything works through Pro/Max plans with flat-rate pricing.
+
+**Authentication:**
+- Claude Code: Uses Max plan (already authenticated)
+- Codex CLI: Uses login authentication (`codex login` - already completed)
+
+**Optional environment variables:**
 ```bash
-# Required
-export ANTHROPIC_API_KEY=sk-ant-...      # Claude SDK
-export CODEX_API_KEY=sk-codex-...        # Codex CLI (also in ~/.codex/config.toml)
-
-# Optional overrides
-export CLAUDE_VISION_MODEL=claude-3-5-sonnet-latest
-export CODEX_VISION_MODEL=gpt-4.1-mini   # For codexVisionAnalyzePng
-export CODEX_MODEL=gpt-4.1               # For codexTextResponse
-export CODEX_CLI_DISABLED=true           # Disable Codex cross-check
+export CLAUDE_VISION_MODEL=claude-3-5-sonnet-latest  # Override Claude vision model
+export CODEX_MODEL=gpt-5-codex                       # Override Codex model (default)
+export CODEX_CLI_DISABLED=true                       # Disable Codex cross-check
 ```
 
 ---
@@ -218,8 +218,6 @@ export CODEX_CLI_DISABLED=true           # Disable Codex cross-check
 1. **Morning Setup**
 ```bash
 cd /Users/tawawhite/TRADING/cc_codex_bun
-export ANTHROPIC_API_KEY=sk-ant-...
-export CODEX_API_KEY=sk-codex-...
 mkdir -p .codex-rollouts notes/codex
 npx chrome-devtools-mcp@latest --port 3939  # Separate terminal
 ```
@@ -228,7 +226,7 @@ npx chrome-devtools-mcp@latest --port 3939  # Separate terminal
 ```bash
 # Claude Code (you) plans the approach
 # Delegate focused subtask to Codex
-codex exec --model gpt-4.1-mini \
+codex exec \
   -c telemetry.rollout_recorder.path="$(pwd)/.codex-rollouts" \
   --skip-git-repo-check \
   "Generate TypeScript interface for ValidationResult"
