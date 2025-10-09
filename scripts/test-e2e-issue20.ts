@@ -70,6 +70,10 @@ console.log("=" .repeat(80));
 
 const startTime = Date.now();
 
+// Capture HEAD before test starts (for safe cleanup)
+const { execSync: execSyncBefore } = await import("node:child_process");
+const headBeforeTest = execSyncBefore("git rev-parse HEAD", { encoding: "utf-8" }).trim();
+
 // Process through all stages
 let currentStage = 0;
 const stages = ["READY", "PLAN", "IMPLEMENT", "VERIFY", "REVIEW", "INTEGRATE"];
@@ -190,6 +194,44 @@ if (finalIssue?.state === "done") {
 } else {
   console.log("⚠️  INCOMPLETE: Issue did not reach done/failed state");
   console.log(`\nCurrent state: ${finalIssue?.state || "unknown"}`);
+}
+
+// Clean up test commits to avoid polluting git history
+console.log("\n🧹 Cleaning up test commits...");
+try {
+  const { execSync } = await import("node:child_process");
+
+  // Get current HEAD
+  const currentHead = execSync("git rev-parse HEAD", { encoding: "utf-8" }).trim();
+
+  // Only clean up if HEAD moved from where we started
+  if (currentHead !== headBeforeTest) {
+    // Check if current HEAD is a checkpoint commit created by this test
+    const commitMsg = execSync(`git log -1 --format=%s ${currentHead}`, { encoding: "utf-8" }).trim();
+
+    if (commitMsg.includes("[ADLS Checkpoint]") && commitMsg.includes("Issue #20")) {
+      console.log("   Found test checkpoint commits - resetting to pre-test state");
+
+      // Reset to HEAD before test started
+      execSync(`git reset --hard ${headBeforeTest}`, { stdio: "pipe" });
+      console.log(`   ✅ Reset to ${headBeforeTest.substring(0, 8)}`);
+
+      // Clean up any untracked files created during test
+      try {
+        execSync("git clean -fd", { stdio: "pipe" });
+      } catch {
+        // Ignore cleanup errors
+      }
+    } else {
+      console.log("   ⚠️  HEAD moved but not to a test checkpoint - skipping cleanup for safety");
+      console.log(`      Current: ${currentHead.substring(0, 8)} - ${commitMsg}`);
+      console.log(`      Expected checkpoint for Issue #20`);
+    }
+  } else {
+    console.log("   No commits created during test - nothing to clean");
+  }
+} catch (error) {
+  console.log(`   ⚠️  Cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 console.log("\n");

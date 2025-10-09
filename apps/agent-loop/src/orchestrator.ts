@@ -476,6 +476,31 @@ export class Orchestrator {
       console.log(`   📄 Files: ${generatedData.files.length}`);
       console.log(`   📝 Summary: ${generatedData.summary}`);
 
+      // Install dependencies if package.json was generated
+      const projectPath = this.extractProjectPath(generatedData.files);
+      if (projectPath && generatedData.files.some((f: string) => f.endsWith('package.json'))) {
+        const { existsSync } = await import("node:fs");
+        const { join } = await import("node:path");
+        const { execSync } = await import("node:child_process");
+
+        const packageJsonPath = join(process.cwd(), projectPath, "package.json");
+        const nodeModulesPath = join(process.cwd(), projectPath, "node_modules");
+
+        if (existsSync(packageJsonPath) && !existsSync(nodeModulesPath)) {
+          console.log(`   📦 Installing dependencies...`);
+          try {
+            execSync("bun install", {
+              cwd: join(process.cwd(), projectPath),
+              stdio: "inherit"
+            });
+            console.log(`   ✅ Dependencies installed`);
+          } catch (error) {
+            console.warn(`   ⚠️  Dependency installation failed: ${error instanceof Error ? error.message : String(error)}`);
+            // Don't fail the stage - continue to verification
+          }
+        }
+      }
+
       return {
         success: true,
         nextState: "verify",

@@ -11,9 +11,9 @@
  * - Confidence scoring per checkpoint
  */
 
-import { execSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { execSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { IssueState } from "./types";
 
 /**
@@ -222,24 +222,27 @@ export class RollbackManager {
       }
     }
 
-    // Check coverage drop threshold
-    if (baseline.metrics.coverage > 0) {
-      const coverageDrop = baseline.metrics.coverage - currentMetrics.coverage;
-      const coverageDropRate = coverageDrop / baseline.metrics.coverage;
-
-      if (coverageDropRate > this.config.coverageDropThreshold) {
-        return {
-          shouldRollback: true,
-          reason: `Coverage dropped ${coverageDrop.toFixed(1)}% (${(coverageDropRate * 100).toFixed(1)}%) exceeds threshold ${(this.config.coverageDropThreshold * 100)}%`,
-          triggerMetric: {
-            name: "coverageDrop",
-            current: currentMetrics.coverage,
-            baseline: baseline.metrics.coverage,
-            threshold: this.config.coverageDropThreshold
-          }
-        };
-      }
-    }
+    // TODO: Check coverage drop threshold (disabled until coverage tracking is implemented)
+    // Coverage data is not currently persisted in issue.metadata.coverage, so this trigger
+    // cannot fire. Either implement coverage parsing from test output or remove this trigger.
+    // See: apps/agent-loop/src/orchestrator.ts lines 423, 209, 339
+    // if (baseline.metrics.coverage > 0) {
+    //   const coverageDrop = baseline.metrics.coverage - currentMetrics.coverage;
+    //   const coverageDropRate = coverageDrop / baseline.metrics.coverage;
+    //
+    //   if (coverageDropRate > this.config.coverageDropThreshold) {
+    //     return {
+    //       shouldRollback: true,
+    //       reason: `Coverage dropped ${coverageDrop.toFixed(1)}% (${(coverageDropRate * 100).toFixed(1)}%) exceeds threshold ${(this.config.coverageDropThreshold * 100)}%`,
+    //       triggerMetric: {
+    //         name: "coverageDrop",
+    //         current: currentMetrics.coverage,
+    //         baseline: baseline.metrics.coverage,
+    //         threshold: this.config.coverageDropThreshold
+    //       }
+    //     };
+    //   }
+    // }
 
     return {
       shouldRollback: false,
@@ -292,17 +295,11 @@ export class RollbackManager {
       return;
     }
 
-    // Delete all checkpoint files
-    const files = readdirSync(issueDir);
-    for (const file of files) {
-      unlinkSync(join(issueDir, file));
-    }
-
-    // Remove directory
+    // Remove directory and all contents
     try {
-      readdirSync(issueDir).length === 0 && unlinkSync(issueDir);
-    } catch {
-      // Ignore errors
+      rmSync(issueDir, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(`Failed to remove checkpoint directory: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     console.log(`   🧹 Cleaned up checkpoints for issue #${issueId}`);
@@ -316,12 +313,15 @@ export class RollbackManager {
       // Add all changes
       execSync("git add -A", { cwd: this.config.repoRoot, stdio: "pipe" });
 
-      // Create commit
+      // Create commit with bot identity (works in fresh environments)
       const commitMessage = `[ADLS Checkpoint] Issue #${issueId} - ${stage} stage\n\nAutomatic checkpoint before ${stage} stage transition.`;
-      execSync(`git commit --allow-empty -m "${commitMessage}"`, {
-        cwd: this.config.repoRoot,
-        stdio: "pipe"
-      });
+      execSync(
+        `git -c user.name="ADLS Bot" -c user.email="adls@localhost" commit --allow-empty -m "${commitMessage}"`,
+        {
+          cwd: this.config.repoRoot,
+          stdio: "pipe"
+        }
+      );
 
       // Get commit SHA
       const commitSha = execSync("git rev-parse HEAD", {
