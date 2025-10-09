@@ -1,6 +1,6 @@
 # Source File Summary
 
-Last updated: 2025-02-14
+Last updated: 2025-10-09
 
 Running inventory of authored source files in the `cc_codex_bun` repo. Generated to make it easy to locate implementation hotspots and understand each file's intent at a glance.
 
@@ -9,7 +9,7 @@ Running inventory of authored source files in the `cc_codex_bun` repo. Generated
 | Path | Role | Highlights |
 | --- | --- | --- |
 | `apps/agent-loop/src/main.ts` | CLI entry point for the validation workflow | Orchestrates the VERIFY→REVIEW flow on a single HTML puzzle page, captures screenshots, runs vision + DOM validators, aggregates results, and writes artifacts to `.agent-loop/`. |
-| `apps/agent-loop/src/orchestrator.ts` | Core state machine for the autonomous loop | Implements the queue-driven lifecycle (`ready → plan → implement → verify → review → integrate → done`), wires planner/codegen/validation plugins, manages retries, telemetry, and PR metadata. |
+| `apps/agent-loop/src/orchestrator.ts` | Core state machine for the autonomous loop | Implements the queue-driven lifecycle (`ready → plan → implement → verify → review → integrate → done`), wires planner/codegen/validation plugins, manages retries, telemetry, and PR metadata. **Now includes RollbackManager integration** (lines 110-117, 418-425, 590-604, 723-734) for automatic rollback on test failures >10% or coverage drops >5%. |
 | `apps/agent-loop/src/validate-code-project.ts` | CLI for code-project VERIFY/REVIEW | Runs TypeScript compile + Bun tests, then the escalation gate against a codebase directory, emitting combined reports and controlling exit codes for CI usage. |
 
 ## apps/agent-loop/tests
@@ -38,6 +38,7 @@ Running inventory of authored source files in the `cc_codex_bun` repo. Generated
 | `packages/core/src/issue-queue.ts` | Persistent issue queue | Implements on-disk queue/state machine with transition validation, retry accounting, stats, and metadata tracking. |
 | `packages/core/src/retry-logger.ts` | Structured retry logging | Writes JSONL events for retry attempts, transitions, max-attempt breaches, and success metrics. |
 | `packages/core/src/policy.ts` | Default autonomy policy | Defines guardrails for autonomous changes, merge gates, and escalation thresholds. |
+| `packages/core/src/rollback-manager.ts` | **Safe state recovery system** | **[NEW - Phase 3]** Creates git checkpoints before stage transitions (lines 101-143), calculates confidence scores from test metrics (lines 362-378), auto-rollback on test failures >10% or coverage drops >5% (lines 185-248), persists checkpoint metadata to `.agent-loop/checkpoints/` (lines 383-392). Core safety feature for autonomous operation. |
 
 ## packages/plugins/src
 
@@ -80,6 +81,7 @@ Running inventory of authored source files in the `cc_codex_bun` repo. Generated
 | `scripts/test-devtools-invalid.ts` | Negative DOM case | Confirms invalid fixture triggers margin errors in the DevTools inspector. |
 | `scripts/test-claude-auth.ts` | Claude auth smoke test | Uses `@anthropic-ai/sdk` to verify API key access via a simple prompt. |
 | `scripts/test-escalation.ts` | Escalation gate demo | Posts synthetic findings to a GitHub issue (if enabled) to validate escalation behavior. |
+| `scripts/test-rollback-integration.ts` | **RollbackManager integration test** | **[NEW]** Verifies RollbackManager instantiation, checkpoint creation with git commits, rollback decision logic (10% threshold), checkpoint persistence, and orchestrator integration. Runs in <1s without external LLM calls. |
 
 ## scripts (utility)
 
@@ -109,3 +111,17 @@ Running inventory of authored source files in the `cc_codex_bun` repo. Generated
 ## Examples directory (overview)
 
 The `examples/` tree contains multiple reference and regression fixtures (e.g., `wordsearch`, `sudoku-generator`, `retry-utility`). Each subproject follows the generator + renderer + tests pattern described in `packages/plugins/src/prompts/planner-system.md`. They serve as both training data for prompts and as fixtures for manual validation scripts.
+
+## Documentation files
+
+| Path | Role | Highlights |
+| --- | --- | --- |
+| `CLAUDE.md` | Project overview for Claude Code | Context document describing ADLS architecture, dual-doc structure (doc.md + doc2.md), tooling stack, and common commands. Read this first for project orientation. |
+| `DEV_PLAN.md` | Development plan and workflows | Comprehensive guide covering implementation phases, daily workflows, architecture details, and cross-agent validation strategy (Claude + Codex). |
+| `DEV_PLAN_CODEX_VALIDATION.md` | Codex CLI integration guide | Validated reference for Codex models (gpt-5-codex, gpt-4.1, gpt-4.1-mini), commands, patterns, and integration with Claude-based orchestration. |
+| `ROADMAP.md` | **Phase tracking and timeline** | **[NEW]** Complete development roadmap from Phase 2C (80% complete) through Phase 5 (production deployment), including metrics, risks, and resource requirements. |
+| `VALIDATION_SUMMARY.md` | **E2E test results** | **[NEW]** Documents Phase 2C VERIFY→REVIEW validation completion with test results, performance metrics, artifacts list, and acceptance criteria checklist. All tests passing. |
+| `ROLLBACK_IMPLEMENTATION.md` | **RollbackManager specification** | **[NEW]** Complete implementation guide for the RollbackManager including architecture, API reference, integration points, test results, and usage examples. Documents completion of Issue #16 (Phase 3 CRITICAL priority). |
+| `README.md` | Quick start guide | Brief project identifier with installation, usage, and feature overview. |
+| `doc.md` | Master architecture spec (8,818 lines) | Complete autonomous development system specification covering all 7 lifecycle stages, core components (queue, dependency graph, rollback, feedback loop), and multi-model validation. |
+| `doc2.md` | Vertical slice implementation (821 lines) | Runnable Bun/TypeScript monorepo spec implementing VERIFY→REVIEW stages only for visual/print artifacts. Concrete plugins for KDP puzzle validation. |
