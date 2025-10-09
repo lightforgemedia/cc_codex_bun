@@ -402,6 +402,15 @@ export class Orchestrator {
             attempts: updatedIssue.metadata.attempts,
             maxAttempts: updatedIssue.metadata.maxAttempts
           });
+
+          // Phase 5: Escalate to human if enabled
+          if (this.config.escalation.enabled && updatedIssue.metadata.attempts >= this.config.escalation.afterAttempts) {
+            await this.escalateToHuman(updatedIssue, {
+              reason: `Max attempts (${updatedIssue.metadata.maxAttempts}) exceeded in ${issue.state.toUpperCase()} stage`,
+              prNumber: updatedIssue.metadata.prNumber,
+              prUrl: updatedIssue.metadata.prUrl
+            });
+          }
         } else {
           // Determine retry state: verify/review failures go back to implement
           let retryState: IssueState = result.nextState;
@@ -968,16 +977,33 @@ export class Orchestrator {
       if (mergeDecision.allowed) {
         console.log(`   ✅ Auto-merge approved: ${mergeDecision.reason}`);
 
-        // Enable auto-merge
-        const mergeResult = await this.autoMergePR(prNumber);
+        // Phase 4: Check changes budget before auto-merge
+        if (this.checkChangesBudget()) {
+          console.warn(`   ⚠️  Changes budget exhausted (${this.autonomyStats.changesMade}/${this.autonomyStats.changesBudget})`);
+          console.warn(`   ℹ️  Auto-merge blocked - human approval required`);
+          console.log(`   ℹ️  PR created successfully, manual merge required`);
 
-        if (mergeResult.success) {
-          autoMerged = true;
-          console.log(`   🎉 Auto-merge enabled! PR will merge automatically when checks pass.`);
+          autoMergeError = "Changes budget exhausted";
         } else {
-          autoMergeError = mergeResult.error;
-          console.warn(`   ⚠️  Auto-merge failed: ${mergeResult.error}`);
-          console.warn(`   ℹ️  PR created successfully, manual merge required`);
+          // Enable auto-merge
+          const mergeResult = await this.autoMergePR(prNumber);
+
+          if (mergeResult.success) {
+            autoMerged = true;
+            console.log(`   🎉 Auto-merge enabled! PR will merge automatically when checks pass.`);
+
+            // Phase 4: Track successful auto-merge attempt
+            await this.trackMergeResult(true);
+            this.autonomyStats.changesMade++;
+            console.log(`   📊 Changes made: ${this.autonomyStats.changesMade}/${this.autonomyStats.changesBudget}`);
+          } else {
+            autoMergeError = mergeResult.error;
+            console.warn(`   ⚠️  Auto-merge failed: ${mergeResult.error}`);
+            console.warn(`   ℹ️  PR created successfully, manual merge required`);
+
+            // Phase 4: Track failed auto-merge attempt
+            await this.trackMergeResult(false);
+          }
         }
       } else {
         console.log(`   ℹ️  Auto-merge not allowed: ${mergeDecision.reason}`);
@@ -1476,6 +1502,221 @@ export class Orchestrator {
       changesBudget: this.config?.progressiveAutonomy?.maxChangesBudget || 100,
       changesMade: 0
     };
+  }
+
+  /**
+   * Save autonomy stats to persistence file (Phase 4)
+   */
+  private async saveAutonomyStats(): Promise<void> {
+    try {
+      const { writeFileSync, mkdirSync } = require("node:fs");
+      const { dirname } = require("node:path");
+
+      const statsPath = `${this.config.queuePath.replace('.json', '')}-autonomy-stats.json`;
+      const dir = dirname(statsPath);
+
+      // Ensure directory exists
+      mkdirSync(dir, { recursive: true });
+
+      // Write stats to file
+      writeFileSync(statsPath, JSON.stringify(this.autonomyStats, null, 2), "utf-8");
+    } catch (error) {
+      console.error(`Failed to save autonomy stats: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Track merge result and update autonomy stats (Phase 4)
+   */
+  private async trackMergeResult(success: boolean): Promise<void> {
+    if (success) {
+      this.autonomyStats.successfulMerges++;
+    } else {
+      this.autonomyStats.failedMerges++;
+    }
+    this.autonomyStats.totalAttempts++;
+
+    // Update autonomy level based on success rate
+    await this.updateAutonomyLevel();
+
+    // Persist stats
+    await this.saveAutonomyStats();
+  }
+
+  /**
+   * Update autonomy level based on success rate (Phase 4)
+   */
+  private async updateAutonomyLevel(): Promise<void> {
+    if (!this.config.progressiveAutonomy.enabled) {
+      return;
+    }
+
+    // Calculate success rate
+    const successRate = this.autonomyStats.totalAttempts > 0
+      ? this.autonomyStats.successfulMerges / this.autonomyStats.totalAttempts
+      : 0;
+
+    const currentLevel = this.autonomyStats.currentLevel;
+    let newLevel = currentLevel;
+
+    // Upgrade if success rate exceeds threshold
+    if (successRate >= this.config.progressiveAutonomy.upgradeThreshold) {
+      if (currentLevel === "manual") {
+        newLevel = "semi-auto";
+      } else if (currentLevel === "semi-auto") {
+        newLevel = "full-auto";
+      }
+    }
+
+    // Downgrade if success rate falls below threshold
+    else if (successRate < this.config.progressiveAutonomy.downgradeThreshold) {
+      if (currentLevel === "full-auto") {
+        newLevel = "semi-auto";
+      } else if (currentLevel === "semi-auto") {
+        newLevel = "manual";
+      }
+    }
+
+    // Update level if changed
+    if (newLevel !== currentLevel) {
+      console.log(`   📊 Autonomy level updated: ${currentLevel} → ${newLevel}`);
+      console.log(`   📈 Success rate: ${(successRate * 100).toFixed(1)}%`);
+
+      this.autonomyStats.currentLevel = newLevel;
+
+      // Adjust auto-merge policy risk threshold based on level
+      if (newLevel === "manual") {
+        this.config.autoMergePolicy.maxRiskScore = 20;  // Very conservative
+        this.config.autoMergePolicy.enabled = false;
+      } else if (newLevel === "semi-auto") {
+        this.config.autoMergePolicy.maxRiskScore = 30;  // Default
+        this.config.autoMergePolicy.enabled = true;
+      } else if (newLevel === "full-auto") {
+        this.config.autoMergePolicy.maxRiskScore = 40;  // Relaxed
+        this.config.autoMergePolicy.enabled = true;
+      }
+    }
+  }
+
+  /**
+   * Check if changes budget has been exhausted (Phase 4)
+   */
+  private checkChangesBudget(): boolean {
+    if (!this.config.progressiveAutonomy.enabled) {
+      return false;
+    }
+
+    return this.autonomyStats.changesMade >= this.autonomyStats.changesBudget;
+  }
+
+  /**
+   * Escalate issue to human via GitHub comment (Phase 5)
+   */
+  private async escalateToHuman(
+    issue: Issue,
+    context: { reason: string; prNumber?: number; prUrl?: string }
+  ): Promise<void> {
+    if (!this.config.escalation.enabled) {
+      console.log(`   ℹ️  Escalation disabled, skipping GitHub comment`);
+      return;
+    }
+
+    const { execSync } = await import("node:child_process");
+
+    try {
+      console.log(`   🚨 Escalating to human: ${context.reason}`);
+
+      // Build diagnostic info
+      const diagnostics = this.config.escalation.includeDiagnostics
+        ? this.buildDiagnostics(issue)
+        : "";
+
+      // Build comment body
+      const comment = `
+🤖 **ADLS Escalation**
+
+I've attempted to process this issue autonomously but encountered an issue:
+
+**Reason:** ${context.reason}
+
+${context.prUrl ? `**PR:** ${context.prUrl}` : ""}
+
+${diagnostics}
+
+**Next Steps:**
+${context.prUrl ? "- Review the findings in the PR description" : ""}
+${context.prUrl ? "- Manually merge if code looks good" : ""}
+- Close the PR and update the issue if changes needed
+- Adjust issue requirements if needed
+
+**Metadata:**
+- Attempts: ${issue.metadata.attempts}/${issue.metadata.maxAttempts}
+- Risk Score: ${this.calculateRiskScore(issue)}/100
+- Complexity: ${issue.metadata.planJson?.complexity || "N/A"}/10
+- Generator: ${issue.metadata.generator || "unknown"}
+      `.trim();
+
+      // Escape special characters for shell
+      const escapedComment = comment.replace(/"/g, '\\"').replace(/\$/g, '\\$');
+
+      // Post comment via gh CLI
+      execSync(
+        `gh issue comment ${issue.id} --body "${escapedComment}"`,
+        { stdio: "inherit" }
+      );
+
+      console.log(`   ✅ Escalation comment posted to issue #${issue.id}`);
+
+      // Mark issue as blocked
+      this.queue.updateState(issue.id, "blocked");
+    } catch (error) {
+      console.error(`   ❌ Failed to post escalation comment: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Build diagnostic information for escalation
+   */
+  private buildDiagnostics(issue: Issue): string {
+    let diagnostics = `\n**Diagnostic Information:**\n`;
+
+    // Validation results
+    if (issue.metadata.validationResults) {
+      diagnostics += `\n_Validation Results:_\n`;
+      const results = issue.metadata.validationResults as any[];
+      results.forEach(result => {
+        const icon = result.passed ? "✅" : "❌";
+        diagnostics += `- ${icon} ${result.validator}\n`;
+      });
+    }
+
+    // Verify findings
+    const verifyFindings = issue.metadata.verifyFindings || [];
+    if (verifyFindings.length > 0) {
+      diagnostics += `\n_Verification Findings:_\n`;
+      const errors = verifyFindings.filter((f: any) => f.severity === "error").length;
+      const warnings = verifyFindings.filter((f: any) => f.severity === "warning").length;
+      diagnostics += `- Errors: ${errors}\n`;
+      diagnostics += `- Warnings: ${warnings}\n`;
+    }
+
+    // Review findings
+    const reviewFindings = issue.metadata.reviewFindings || [];
+    if (reviewFindings.length > 0) {
+      diagnostics += `\n_Review Findings:_\n`;
+      const errors = reviewFindings.filter((f: any) => f.severity === "error").length;
+      const warnings = reviewFindings.filter((f: any) => f.severity === "warning").length;
+      diagnostics += `- Errors: ${errors}\n`;
+      diagnostics += `- Warnings: ${warnings}\n`;
+    }
+
+    // Last error
+    if (issue.metadata.lastError) {
+      diagnostics += `\n_Last Error:_\n`;
+      diagnostics += `\`\`\`\n${issue.metadata.lastError}\n\`\`\`\n`;
+    }
+
+    return diagnostics;
   }
 
   /**

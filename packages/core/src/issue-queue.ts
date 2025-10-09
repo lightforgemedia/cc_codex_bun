@@ -78,10 +78,24 @@ export interface IssueMetadata {
   prTitle?: string;
   /** Generated PR body */
   prBody?: string;
+  /** PR number on GitHub */
+  prNumber?: number;
+  /** PR URL on GitHub */
+  prUrl?: string;
   /** Whether ready for PR creation */
   readyForPR?: boolean;
+  /** Risk score (0-100) */
+  riskScore?: number;
+  /** Whether PR was auto-merged */
+  autoMerged?: boolean;
+  /** Reason for auto-merge decision */
+  autoMergeReason?: string;
+  /** Auto-merge error (if failed) */
+  autoMergeError?: string;
 
   // Tracking
+  /** Test coverage percentage (0-100) */
+  coverage?: number;
   /** Cost tracking (total tokens used) */
   totalCost?: number;
   /** Timestamps for each stage transition */
