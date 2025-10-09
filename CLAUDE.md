@@ -134,11 +134,22 @@ codex exec --model gpt-4.1-mini --skip-git-repo-check "Summarize VERIFY checklis
 ## Environment Variables
 
 ```bash
-ANTHROPIC_API_KEY=sk-ant-...              # Required (Max plan)
-CLAUDE_VISION_MODEL=claude-3-5-sonnet-latest  # Optional override
-CODEX_API_KEY=sk-codex-...                # Required for Codex CLI delegation
+# Claude Agent SDK - uses ~/.claude.json automatically (no API key needed)
+CLAUDE_VISION_MODEL=claude-3-5-sonnet-latest  # Optional: override default model
+
+# Codex CLI - requires `codex login` first
+CODEX_API_KEY=sk-codex-...                # Set by `codex login`
+
+# Development/Testing
 ISSUE_ID=123                              # For testing specific issue processing
 ```
+
+**Authentication:**
+- **Claude Agent SDK**: Uses stored token from `~/.claude.json` (created by Claude Code login)
+  - No API key required
+  - Max plan credentials work automatically
+  - Run `claude setup-token` if token not already set up
+- **Codex CLI**: Run `codex login` to store credentials in `~/.codex/config.toml`
 
 ## MCP (Model Context Protocol)
 
