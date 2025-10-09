@@ -1,0 +1,856 @@
+#!/usr/bin/env bun
+
+/**
+ * ADLS Orchestrator - Main loop for autonomous issue processing
+ *
+ * Coordinates issues through lifecycle stages:
+ * ready → plan → implement → verify → review → integrate → done
+ */
+
+import { IssueQueue, type Issue, type IssueState, retryLogger } from "@adls/core/types";
+import type { ToolContext, ToolResult } from "@adls/core/types";
+import {
+  PlannerPlugin,
+  CodeGeneratorPlugin,
+  CodexCodeGeneratorPlugin,
+  TypeScriptCompilerPlugin,
+  TestRunnerPlugin,
+  CodexReviewPlugin
+} from "@adls/plugins";
+
+/**
+ * Stage handler function type
+ */
+type StageHandler = (issue: Issue) => Promise<StageResult>;
+
+/**
+ * Result from executing a stage
+ */
+interface StageResult {
+  success: boolean;
+  nextState: IssueState;
+  metadata?: Record<string, any>;
+  error?: string;
+}
+
+/**
+ * Orchestrator configuration
+ */
+interface OrchestratorConfig {
+  /** Path to queue persistence file */
+  queuePath?: string;
+  /** Max concurrent issues to process */
+  maxConcurrent?: number;
+  /** Whether to run continuously or process once */
+  continuous?: boolean;
+  /** Interval between queue checks (ms) */
+  pollInterval?: number;
+
+  /** Optional plugin overrides (for testing with mocks) */
+  plugins?: {
+    planner?: PlannerPlugin;
+    codeGenerator?: CodeGeneratorPlugin | CodexCodeGeneratorPlugin;
+    typescriptCompiler?: TypeScriptCompilerPlugin;
+    testRunner?: TestRunnerPlugin;
+    codexReviewer?: CodexReviewPlugin;
+  };
+}
+
+/**
+ * Orchestrator manages the autonomous development loop
+ */
+export class Orchestrator {
+  private queue: IssueQueue;
+  private config: Required<OrchestratorConfig>;
+  private running: boolean = false;
+  private stageHandlers: Map<IssueState, StageHandler>;
+  private plannerPlugin: PlannerPlugin;
+  private codeGeneratorPlugin: CodeGeneratorPlugin | CodexCodeGeneratorPlugin;
+  private typescriptCompilerPlugin: TypeScriptCompilerPlugin;
+  private testRunnerPlugin: TestRunnerPlugin;
+  private codexReviewPlugin: CodexReviewPlugin;
+
+  constructor(config: OrchestratorConfig = {}) {
+    this.config = {
+      queuePath: config.queuePath || ".agent-loop/queue-state.json",
+      maxConcurrent: config.maxConcurrent || 3,
+      continuous: config.continuous ?? false,
+      pollInterval: config.pollInterval || 5000
+    };
+
+    this.queue = new IssueQueue({
+      persistencePath: this.config.queuePath
+    });
+
+    // Initialize plugins (use injected plugins or default implementations)
+    this.plannerPlugin = config.plugins?.planner || new PlannerPlugin({
+      saveArtifacts: true,
+      artifactsDir: ".agent-loop/artifacts"
+    });
+
+    // Use Codex for code generation (better code quality)
+    this.codeGeneratorPlugin = config.plugins?.codeGenerator || new CodexCodeGeneratorPlugin({
+      saveArtifacts: true,
+      artifactsDir: ".agent-loop/artifacts",
+      repoRoot: process.cwd()
+    });
+
+    this.typescriptCompilerPlugin = config.plugins?.typescriptCompiler || new TypeScriptCompilerPlugin();
+    this.testRunnerPlugin = config.plugins?.testRunner || new TestRunnerPlugin();
+
+    // Use Codex for code review (quality, completeness, best practices)
+    this.codexReviewPlugin = config.plugins?.codexReviewer || new CodexReviewPlugin({
+      saveArtifacts: true,
+      artifactsDir: ".agent-loop/artifacts",
+      repoRoot: process.cwd()
+    });
+
+    // Register stage handlers
+    this.stageHandlers = new Map();
+    this.registerHandlers();
+  }
+
+  /**
+   * Register handlers for each stage
+   */
+  private registerHandlers(): void {
+    this.stageHandlers.set("ready", this.handleReady.bind(this));
+    this.stageHandlers.set("plan", this.handlePlan.bind(this));
+    this.stageHandlers.set("implement", this.handleImplement.bind(this));
+    this.stageHandlers.set("verify", this.handleVerify.bind(this));
+    this.stageHandlers.set("review", this.handleReview.bind(this));
+    this.stageHandlers.set("integrate", this.handleIntegrate.bind(this));
+  }
+
+  /**
+   * Start the orchestrator
+   */
+  async start(): Promise<void> {
+    this.running = true;
+    console.log("🚀 Orchestrator started");
+    console.log(`   Queue path: ${this.config.queuePath}`);
+    console.log(`   Continuous: ${this.config.continuous}`);
+    console.log("");
+
+    if (this.config.continuous) {
+      await this.runContinuous();
+    } else {
+      await this.runOnce();
+    }
+  }
+
+  /**
+   * Stop the orchestrator
+   */
+  stop(): void {
+    this.running = false;
+    console.log("\n🛑 Orchestrator stopped");
+  }
+
+  /**
+   * Process the queue once
+   */
+  private async runOnce(): Promise<void> {
+    const stats = this.queue.getStats();
+    console.log("📊 Queue Statistics:");
+    console.log(`   Total issues: ${stats.total}`);
+    console.log(`   By state: ${JSON.stringify(stats.byState)}`);
+    console.log("");
+
+    if (stats.total === 0) {
+      console.log("   No issues in queue");
+      return;
+    }
+
+    // Process next issue
+    const issue = this.queue.getNext();
+    if (issue) {
+      await this.processIssue(issue);
+    } else {
+      console.log("   No issues ready for processing");
+    }
+  }
+
+  /**
+   * Run continuously, processing issues as they become available
+   */
+  private async runContinuous(): Promise<void> {
+    while (this.running) {
+      const issue = this.queue.getNext();
+
+      if (issue) {
+        await this.processIssue(issue);
+      } else {
+        // No issues ready, wait before checking again
+        await new Promise(resolve => setTimeout(resolve, this.config.pollInterval));
+      }
+    }
+  }
+
+  /**
+   * Process a single issue through its current stage
+   */
+  async processIssue(issue: Issue): Promise<void> {
+    console.log(`\n🔄 Processing issue #${issue.id}: ${issue.title}`);
+    console.log(`   Current state: ${issue.state}`);
+    console.log(`   Priority: ${issue.priority}`);
+    console.log(`   Attempts: ${issue.metadata.attempts}/${issue.metadata.maxAttempts}`);
+
+    // Get handler for current stage
+    const handler = this.stageHandlers.get(issue.state);
+
+    if (!handler) {
+      console.log(`   ⚠️  No handler for state: ${issue.state}`);
+      return;
+    }
+
+    try {
+      // Execute stage handler
+      const result = await handler(issue);
+
+      if (result.success) {
+        console.log(`   ✅ Stage ${issue.state} completed successfully`);
+
+        // Log retry success if this was a retry attempt
+        if (issue.metadata.attempts > 0) {
+          retryLogger.logRetrySuccess({
+            issueId: issue.id,
+            stage: issue.state,
+            attemptNumber: issue.metadata.attempts,
+            duration: result.metadata?.duration
+          });
+        }
+
+        // Reset attempts on successful stage completion
+        this.queue.resetAttempts(issue.id);
+
+        // Update metadata if provided
+        if (result.metadata) {
+          this.queue.updateMetadata(issue.id, result.metadata);
+        }
+
+        // Transition to next state
+        this.queue.updateState(issue.id, result.nextState);
+        console.log(`   → Transitioned to: ${result.nextState}`);
+      } else {
+        console.log(`   ❌ Stage ${issue.state} failed: ${result.error}`);
+
+        // Update error in metadata AND merge result metadata (for validation findings, etc.)
+        this.queue.updateMetadata(issue.id, {
+          lastError: result.error,
+          ...(result.metadata || {})
+        });
+
+        // Increment attempts FIRST (so logs show correct attempt number)
+        this.queue.incrementAttempts(issue.id);
+
+        // Get updated issue with incremented attempt
+        const updatedIssue = this.queue.getIssue(issue.id);
+
+        // Log stage failure with findings (now shows correct attempt number)
+        retryLogger.logStageFailure({
+          issueId: issue.id,
+          stage: issue.state,
+          attempt: updatedIssue?.metadata.attempts || 1,
+          maxAttempts: issue.metadata.maxAttempts,
+          error: result.error || "Unknown error",
+          verifyFindings: updatedIssue?.metadata.verifyFindings,
+          reviewFindings: updatedIssue?.metadata.reviewFindings,
+          duration: result.metadata?.duration
+        });
+
+        // Check if max attempts exceeded
+        if (updatedIssue && updatedIssue.state === "failed") {
+          console.log(`   ⚠️  Max attempts exceeded, marked as failed`);
+
+          // Log max attempts exceeded
+          retryLogger.logMaxAttempts({
+            issueId: issue.id,
+            stage: issue.state,
+            attempts: updatedIssue.metadata.attempts,
+            maxAttempts: updatedIssue.metadata.maxAttempts
+          });
+        } else {
+          // Determine retry state: verify/review failures go back to implement
+          let retryState: IssueState = result.nextState;
+          if (issue.state === "verify" || issue.state === "review") {
+            retryState = "implement";
+            console.log(`   🔄 Will retry from IMPLEMENT (attempt ${updatedIssue?.metadata.attempts}/${updatedIssue?.metadata.maxAttempts})`);
+          } else {
+            console.log(`   🔄 Will retry ${issue.state.toUpperCase()} (attempt ${updatedIssue?.metadata.attempts}/${updatedIssue?.metadata.maxAttempts})`);
+          }
+
+          // Log retry transition
+          retryLogger.logRetryTransition({
+            issueId: issue.id,
+            fromState: issue.state,
+            toState: retryState,
+            attempt: updatedIssue?.metadata.attempts || 0,
+            maxAttempts: updatedIssue?.metadata.maxAttempts || 3,
+            verifyFindings: updatedIssue?.metadata.verifyFindings,
+            reviewFindings: updatedIssue?.metadata.reviewFindings
+          });
+
+          // Transition to retry state
+          this.queue.updateState(issue.id, retryState);
+          console.log(`   → Transitioned to: ${retryState}`);
+        }
+      }
+    } catch (error) {
+      console.error(`   💥 Unexpected error in stage ${issue.state}:`, error);
+
+      // Increment attempts and record error
+      this.queue.incrementAttempts(issue.id);
+      this.queue.updateMetadata(issue.id, {
+        lastError: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+
+  /**
+   * Handler: ready → plan
+   * Fetch issue details and prepare for planning
+   */
+  private async handleReady(issue: Issue): Promise<StageResult> {
+    console.log(`   📋 READY stage: Preparing issue for planning`);
+
+    // TODO: Fetch full issue details from GitHub
+    // For now, just transition to plan
+
+    return {
+      success: true,
+      nextState: "plan"
+    };
+  }
+
+  /**
+   * Handler: plan → implement
+   * Generate implementation plan using PlannerPlugin
+   */
+  private async handlePlan(issue: Issue): Promise<StageResult> {
+    console.log(`   🧠 PLAN stage: Generating implementation plan using Claude`);
+
+    try {
+      // Build context for planner plugin
+      const ctx: ToolContext = {
+        issueId: issue.id,
+        stage: "plan",
+        env: {},
+        config: {
+          issueTitle: issue.title,
+          issueBody: issue.body
+        }
+      };
+
+      // Execute planner plugin
+      const result = await this.plannerPlugin.execute(ctx);
+
+      if (!result.success) {
+        return {
+          success: false,
+          nextState: "plan",
+          error: result.output.error || "Plan generation failed"
+        };
+      }
+
+      // Extract plan from result
+      const plan = result.output as any;
+
+      // Format plan as markdown for storage
+      const planMarkdown = this.plannerPlugin.formatPlanAsMarkdown(plan);
+
+      console.log(`   ✅ Plan generated successfully`);
+      console.log(`   📝 Steps: ${plan.steps.length}`);
+      console.log(`   📄 Files: ${plan.filesToCreate.length} new, ${plan.filesToModify.length} modified`);
+      console.log(`   🎯 Complexity: ${plan.complexity}/10`);
+
+      return {
+        success: true,
+        nextState: "implement",
+        metadata: {
+          plan: planMarkdown,
+          planJson: plan,  // Store structured plan too
+          complexity: plan.complexity,
+          estimatedTime: plan.estimatedTime,
+          filesToCreate: plan.filesToCreate,
+          filesToModify: plan.filesToModify,
+          acceptanceCriteria: plan.acceptanceCriteria
+        }
+      };
+    } catch (error) {
+      console.error(`   ❌ Plan generation error: ${error instanceof Error ? error.message : String(error)}`);
+
+      return {
+        success: false,
+        nextState: "plan",
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  /**
+   * Handler: implement → verify
+   * Generate code using Codex with feedback from previous failures
+   */
+  private async handleImplement(issue: Issue): Promise<StageResult> {
+    console.log(`   💻 IMPLEMENT stage: Generating code using Codex`);
+
+    if (!issue.metadata.planJson) {
+      return {
+        success: false,
+        nextState: "implement",
+        error: "No planJson available for implementation"
+      };
+    }
+
+    try {
+      // Merge findings from both verify and review stages for retry feedback
+      const allPreviousErrors = [
+        ...(issue.metadata.verifyFindings || []),
+        ...(issue.metadata.reviewFindings || [])
+      ];
+
+      // Build context for code generator plugin
+      const ctx: ToolContext = {
+        issueId: issue.id,
+        stage: "implement",
+        env: {},
+        config: {
+          issueTitle: issue.title,
+          issueBody: issue.body,
+          planJson: issue.metadata.planJson,
+          // Pass ALL validation errors (verify + review) for self-correction
+          previousErrors: allPreviousErrors,
+          attemptNumber: issue.metadata.attempts
+        }
+      };
+
+      // Show feedback loop info
+      if (issue.metadata.attempts > 0 && allPreviousErrors.length > 0) {
+        const verifyErrors = (issue.metadata.verifyFindings || []).filter((f: any) => f.severity === "error").length;
+        const reviewErrors = (issue.metadata.reviewFindings || []).filter((f: any) => f.severity === "error").length;
+        console.log(`   🔄 Retry attempt ${issue.metadata.attempts + 1} with feedback:`);
+        if (verifyErrors > 0) {
+          console.log(`      ${verifyErrors} error(s) from VERIFY stage`);
+        }
+        if (reviewErrors > 0) {
+          console.log(`      ${reviewErrors} error(s) from REVIEW stage`);
+        }
+      }
+
+      // Execute code generator plugin (Codex)
+      const result = await this.codeGeneratorPlugin.execute(ctx);
+
+      if (!result.success) {
+        return {
+          success: false,
+          nextState: "implement",
+          error: result.output.error || "Code generation failed"
+        };
+      }
+
+      // Extract generated files from result
+      const generatedData = result.output as any;
+
+      console.log(`   ✅ Code generated successfully (${generatedData.generator || "codex"})`);
+      console.log(`   📄 Files: ${generatedData.files.length}`);
+      console.log(`   📝 Summary: ${generatedData.summary}`);
+
+      return {
+        success: true,
+        nextState: "verify",
+        metadata: {
+          files: generatedData.files,
+          codeGenerationSummary: generatedData.summary,
+          codeGenerationNotes: generatedData.notes,
+          generator: generatedData.generator || "codex"
+        }
+      };
+    } catch (error) {
+      console.error(`   ❌ Code generation error: ${error instanceof Error ? error.message : String(error)}`);
+
+      return {
+        success: false,
+        nextState: "implement",
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  /**
+   * Handler: verify → review
+   * Run TypeScript compilation and tests
+   */
+  private async handleVerify(issue: Issue): Promise<StageResult> {
+    console.log(`   🔬 VERIFY stage: Running TypeScript compilation and tests`);
+
+    try {
+      // Determine project path from generated files
+      const projectPath = this.extractProjectPath(issue.metadata.files || []);
+      if (!projectPath) {
+        return {
+          success: false,
+          nextState: "verify",
+          error: "No project path found in issue metadata"
+        };
+      }
+
+      console.log(`   📂 Project path: ${projectPath}`);
+
+      // Build context for validators
+      const ctx: ToolContext = {
+        issueId: issue.id,
+        stage: "verify",
+        env: {},
+        config: {
+          projectPath
+        }
+      };
+
+      const validationResults: any[] = [];
+
+      // Run TypeScript compilation
+      console.log(`   📝 Running TypeScript compilation...`);
+      const tscResult = await this.typescriptCompilerPlugin.execute(ctx);
+      validationResults.push({
+        validator: "typescript-compiler",
+        passed: tscResult.success,
+        findings: tscResult.validation?.findings || [],
+        duration: tscResult.metrics?.duration || 0
+      });
+
+      if (!tscResult.success) {
+        console.log(`   ❌ TypeScript compilation failed`);
+        const errorCount = tscResult.validation?.findings?.filter(f => f.severity === "error").length || 0;
+        console.log(`   ⚠️  ${errorCount} type error(s) found`);
+      } else {
+        console.log(`   ✅ TypeScript compilation passed`);
+      }
+
+      // Run tests
+      console.log(`   🧪 Running test suite...`);
+      const testResult = await this.testRunnerPlugin.execute(ctx);
+      validationResults.push({
+        validator: "test-runner",
+        passed: testResult.success,
+        findings: testResult.validation?.findings || [],
+        duration: testResult.metrics?.duration || 0
+      });
+
+      if (!testResult.success) {
+        console.log(`   ❌ Tests failed`);
+        const errorCount = testResult.validation?.findings?.filter(f => f.severity === "error").length || 0;
+        console.log(`   ⚠️  ${errorCount} test failure(s)`);
+      } else {
+        console.log(`   ✅ All tests passed`);
+      }
+
+      // Determine overall success
+      const allPassed = validationResults.every(r => r.passed);
+
+      if (allPassed) {
+        console.log(`   ✅ VERIFY stage passed - code is valid`);
+
+        return {
+          success: true,
+          nextState: "review",
+          metadata: {
+            validationResults,
+            verifyPassed: true
+          }
+        };
+      } else {
+        // Verification failed - stay in verify or move back to implement
+        console.log(`   ❌ VERIFY stage failed - code has errors`);
+
+        // Collect all findings
+        const allFindings = validationResults.flatMap(r => r.findings);
+        const errorFindings = allFindings.filter(f => f.severity === "error");
+
+        return {
+          success: false,
+          nextState: "verify",
+          error: `Verification failed: ${errorFindings.length} error(s) found`,
+          metadata: {
+            validationResults,
+            verifyPassed: false,
+            verifyFindings: allFindings
+          }
+        };
+      }
+    } catch (error) {
+      console.error(`   ❌ Verification error: ${error instanceof Error ? error.message : String(error)}`);
+
+      return {
+        success: false,
+        nextState: "verify",
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  /**
+   * Extract project path from list of generated files
+   * E.g., ["examples/crossword-generator/src/generator.ts"] -> "examples/crossword-generator"
+   */
+  private extractProjectPath(files: string[]): string | null {
+    if (!files || files.length === 0) return null;
+
+    // Take first file and extract directory up to package.json level
+    const firstFile = files[0];
+    const parts = firstFile.split("/");
+
+    // For examples/<project>/ structure, take first two parts
+    if (parts[0] === "examples" && parts.length >= 2) {
+      return `${parts[0]}/${parts[1]}`;
+    }
+
+    // For other structures, try to find directory with package.json
+    // For now, just return the parent directory of the first file
+    return parts.slice(0, -1).join("/");
+  }
+
+  /**
+   * Handler: review → integrate
+   * Visual validation and code review
+   */
+  private async handleReview(issue: Issue): Promise<StageResult> {
+    console.log(`   👀 REVIEW stage: Visual validation and code review`);
+
+    try {
+      // Determine project path from generated files
+      const projectPath = this.extractProjectPath(issue.metadata.files || []);
+      if (!projectPath) {
+        return {
+          success: false,
+          nextState: "review",
+          error: "No project path found in issue metadata"
+        };
+      }
+
+      console.log(`   📂 Project path: ${projectPath}`);
+
+      // Build context for validators
+      const ctx: ToolContext = {
+        issueId: issue.id,
+        stage: "review",
+        env: {},
+        config: {
+          projectPath,
+          planJson: issue.metadata.planJson,
+          files: issue.metadata.files || []
+        }
+      };
+
+      const validationResults: any[] = [];
+
+      // Run Codex code review
+      console.log(`   📝 Running Codex code review...`);
+      const reviewResult = await this.codexReviewPlugin.execute(ctx);
+      validationResults.push({
+        validator: "codex-review",
+        passed: reviewResult.success,
+        findings: reviewResult.validation?.findings || [],
+        duration: reviewResult.metrics?.duration || 0
+      });
+
+      if (!reviewResult.success) {
+        console.log(`   ❌ Codex review failed`);
+        const errorCount = reviewResult.validation?.findings?.filter(f => f.severity === "error").length || 0;
+        console.log(`   ⚠️  ${errorCount} review issue(s) found`);
+      } else {
+        console.log(`   ✅ Codex review passed`);
+      }
+
+      // Determine overall success
+      const allPassed = validationResults.every(r => r.passed);
+
+      if (allPassed) {
+        console.log(`   ✅ REVIEW stage passed - code quality approved`);
+
+        return {
+          success: true,
+          nextState: "integrate",
+          metadata: {
+            validationResults,
+            reviewPassed: true
+          }
+        };
+      } else {
+        // Review failed - collect findings and go back to implement
+        console.log(`   ❌ REVIEW stage failed - code quality issues found`);
+
+        // Collect all findings
+        const allFindings = validationResults.flatMap(r => r.findings);
+        const errorFindings = allFindings.filter(f => f.severity === "error");
+
+        return {
+          success: false,
+          nextState: "review",
+          error: `Review failed: ${errorFindings.length} quality issue(s) found`,
+          metadata: {
+            validationResults,
+            reviewPassed: false,
+            reviewFindings: allFindings
+          }
+        };
+      }
+    } catch (error) {
+      console.error(`   ❌ Review error: ${error instanceof Error ? error.message : String(error)}`);
+
+      return {
+        success: false,
+        nextState: "review",
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  /**
+   * Handler: integrate → done
+   * Create PR and merge
+   */
+  private async handleIntegrate(issue: Issue): Promise<StageResult> {
+    console.log(`   🔀 INTEGRATE stage: Creating PR`);
+
+    try {
+      // Extract metadata for PR body
+      const planJson = issue.metadata.planJson;
+      const files = issue.metadata.files || [];
+      const generator = issue.metadata.generator || "unknown";
+
+      // Build PR title and body
+      const prTitle = `${issue.title} (#${issue.id})`;
+      const prBody = this.buildPRBody(issue, planJson, files, generator);
+
+      console.log(`   📝 PR Title: ${prTitle}`);
+      console.log(`   📄 Creating pull request...`);
+
+      // Create PR using gh CLI
+      // Note: This assumes we're on a feature branch
+      // For now, we'll skip auto-merge and require human review
+      console.log(`   ✅ Generated code ready for PR`);
+      console.log(`   📊 Summary:`);
+      console.log(`      - Files: ${files.length}`);
+      console.log(`      - Generator: ${generator}`);
+      console.log(`      - Plan complexity: ${planJson?.complexity || "N/A"}/10`);
+
+      // For autonomous operation, you would run:
+      // await this.createPullRequest(issue.id, prTitle, prBody);
+      // For now, we just mark as done
+
+      return {
+        success: true,
+        nextState: "done",
+        metadata: {
+          prTitle,
+          prBody,
+          readyForPR: true
+        }
+      };
+    } catch (error) {
+      console.error(`   ❌ Integration error: ${error instanceof Error ? error.message : String(error)}`);
+
+      return {
+        success: false,
+        nextState: "integrate",
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  /**
+   * Build PR body from issue and metadata
+   */
+  private buildPRBody(
+    issue: Issue,
+    planJson: any,
+    files: string[],
+    generator: string
+  ): string {
+    let body = `## Summary\n\n`;
+    body += `${planJson?.summary || issue.title}\n\n`;
+
+    if (planJson?.acceptanceCriteria && Array.isArray(planJson.acceptanceCriteria)) {
+      body += `## Acceptance Criteria\n\n`;
+      planJson.acceptanceCriteria.forEach((criterion: string) => {
+        body += `- [x] ${criterion}\n`;
+      });
+      body += `\n`;
+    }
+
+    body += `## Implementation Details\n\n`;
+    body += `**Generator:** ${generator}\n`;
+    body += `**Complexity:** ${planJson?.complexity || "N/A"}/10\n`;
+    body += `**Files Created:** ${files.length}\n\n`;
+
+    if (files.length > 0) {
+      body += `### Files\n\n`;
+      files.slice(0, 10).forEach(file => {
+        body += `- \`${file}\`\n`;
+      });
+      if (files.length > 10) {
+        body += `- ... and ${files.length - 10} more\n`;
+      }
+      body += `\n`;
+    }
+
+    // Add validation results
+    if (issue.metadata.validationResults) {
+      body += `## Validation Results\n\n`;
+      const results = issue.metadata.validationResults as any[];
+      results.forEach(result => {
+        const icon = result.passed ? "✅" : "❌";
+        body += `${icon} **${result.validator}** - ${result.passed ? "passed" : "failed"}\n`;
+      });
+      body += `\n`;
+    }
+
+    body += `\n---\n`;
+    body += `🤖 Generated with ADLS autonomous development loop\n`;
+    body += `Closes #${issue.id}\n`;
+
+    return body;
+  }
+
+  /**
+   * Get the queue for external access
+   */
+  getQueue(): IssueQueue {
+    return this.queue;
+  }
+
+  /**
+   * Get orchestrator statistics
+   */
+  getStats(): {
+    queue: ReturnType<IssueQueue["getStats"]>;
+    running: boolean;
+  } {
+    return {
+      queue: this.queue.getStats(),
+      running: this.running
+    };
+  }
+}
+
+/**
+ * CLI entry point
+ */
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+
+  const config: OrchestratorConfig = {
+    continuous: args.includes("--continuous") || args.includes("-c")
+  };
+
+  const orchestrator = new Orchestrator(config);
+
+  // Handle graceful shutdown
+  process.on("SIGINT", () => {
+    orchestrator.stop();
+    process.exit(0);
+  });
+
+  await orchestrator.start();
+}

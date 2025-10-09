@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Word Search - Invalid Margins Test</title>
+    <style>
+        @page { size: 6in 9in; margin: 0; }
+
+        body {
+            margin: 0;
+            padding: 0;
+            width: 432px;  /* 6 inches @ 72dpi */
+            height: 648px; /* 9 inches @ 72dpi */
+            font-family: 'Arial', sans-serif;
+            background: white;
+            color: #1a1a1a;
+        }
+
+        .puzzle-grid {
+            margin: 15px;  /* TOO SMALL - should be ≥36px */
+            margin-bottom: 10px;
+        }
+
+        .grid-title {
+            font-size: 18px;
+            font-weight: bold;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(10, 1fr);
+            gap: 2px;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        .grid-cell {
+            aspect-ratio: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #666;
+            background: white;
+        }
+
+        .word-list {
+            margin: 20px;  /* Also too small */
+        }
+
+        .word-list h3 {
+            font-size: 16px;
+            margin: 0 0 10px 0;
+        }
+
+        .words {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5px 20px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="puzzle-grid">
+        <div class="grid-title">MARGIN TEST - FAIL</div>
+        <div class="grid-container">
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">Z</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">C</div>
+
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">H</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">J</div>
+
+            <div class="grid-cell">C</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">K</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">O</div>
+
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">P</div>
+            <div class="grid-cell">Q</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">U</div>
+
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">V</div>
+            <div class="grid-cell">W</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">Z</div>
+
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">C</div>
+            <div class="grid-cell">D</div>
+
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">H</div>
+            <div class="grid-cell">I</div>
+
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">J</div>
+            <div class="grid-cell">K</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">P</div>
+
+            <div class="grid-cell">C</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">Q</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">T</div>
+
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">K</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">V</div>
+            <div class="grid-cell">W</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">Z</div>
+        </div>
+    </div>
+
+    <div class="word-list">
+        <h3>Find These Words:</h3>
+        <div class="words">
+            <div>• FAIL</div>
+            <div>• TOO</div>
+            <div>• CLOSE</div>
+            <div>• EDGE</div>
+            <div>• SMALL</div>
+            <div>• MARGIN</div>
+            <div>• ERROR</div>
+            <div>• BAD</div>
+            <div>• CUTOFF</div>
+            <div>• RISK</div>
+        </div>
+    </div>
+</body>
+</html>

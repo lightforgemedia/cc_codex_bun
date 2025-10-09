@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Word Search - Content Cutoff Test</title>
+    <style>
+        @page { size: 6in 9in; margin: 0; }
+
+        body {
+            margin: 0;
+            padding: 0;
+            width: 432px;  /* 6 inches @ 72dpi */
+            height: 648px; /* 9 inches @ 72dpi */
+            font-family: 'Arial', sans-serif;
+            background: white;
+            color: #1a1a1a;
+            overflow: hidden; /* This will cause cutoff */
+        }
+
+        .puzzle-grid {
+            margin: 40px;
+            margin-bottom: 15px;
+        }
+
+        .grid-title {
+            font-size: 22px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            text-align: center;
+        }
+
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 2px;
+            font-family: 'Courier New', monospace;
+            font-size: 15px;
+            font-weight: bold;
+        }
+
+        .grid-cell {
+            aspect-ratio: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #333;
+            background: white;
+        }
+
+        .word-list {
+            margin: 40px;
+            margin-top: 20px;
+        }
+
+        .word-list h3 {
+            font-size: 16px;
+            margin: 0 0 10px 0;
+        }
+
+        .words {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 5px 20px;
+            font-size: 12px;
+        }
+
+        /* This footer will be cut off */
+        .footer {
+            position: absolute;
+            bottom: -50px; /* Extends beyond page */
+            width: 100%;
+            text-align: center;
+            font-size: 14px;
+            padding: 20px;
+            background: #f0f0f0;
+        }
+    </style>
+</head>
+<body>
+    <div class="puzzle-grid">
+        <div class="grid-title">OVERFLOW TEST - CONTENT CUTOFF</div>
+        <div class="grid-container">
+            <!-- 12x12 grid = 144 cells -->
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">V</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">W</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">Z</div>
+            <div class="grid-cell">A</div>
+
+            <div class="grid-cell">C</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">C</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">G</div>
+
+            <div class="grid-cell">H</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">J</div>
+            <div class="grid-cell">K</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">O</div>
+
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">P</div>
+            <div class="grid-cell">Q</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">V</div>
+            <div class="grid-cell">W</div>
+
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">Z</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">C</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">E</div>
+
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">H</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">J</div>
+            <div class="grid-cell">K</div>
+
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">P</div>
+            <div class="grid-cell">Q</div>
+
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">V</div>
+
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">W</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">Z</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">C</div>
+
+            <div class="grid-cell">P</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">D</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">G</div>
+            <div class="grid-cell">H</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">J</div>
+            <div class="grid-cell">K</div>
+
+            <div class="grid-cell">B</div>
+            <div class="grid-cell">R</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">K</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">M</div>
+            <div class="grid-cell">N</div>
+            <div class="grid-cell">O</div>
+            <div class="grid-cell">P</div>
+            <div class="grid-cell">Q</div>
+            <div class="grid-cell">R</div>
+
+            <div class="grid-cell">F</div>
+            <div class="grid-cell">A</div>
+            <div class="grid-cell">I</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">V</div>
+            <div class="grid-cell">W</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+            <div class="grid-cell">Z</div>
+        </div>
+    </div>
+
+    <div class="word-list">
+        <h3>Find These Words:</h3>
+        <div class="words">
+            <div>• OVERFLOW</div>
+            <div>• CUTOFF</div>
+            <div>• HIDDEN</div>
+            <div>• TEXT</div>
+            <div>• LOST</div>
+            <div>• BEYOND</div>
+            <div>• BOUNDS</div>
+            <div>• MISSING</div>
+            <div>• ERROR</div>
+            <div>• PAGE</div>
+            <div>• BREAK</div>
+            <div>• FAIL</div>
+        </div>
+    </div>
+
+    <!-- This footer will be cut off because it's positioned beyond the page -->
+    <div class="footer">
+        <p>THIS TEXT SHOULD NOT BE VISIBLE - IT'S CUT OFF!</p>
+        <p>If you see this in the final render, content overflow detection failed.</p>
+    </div>
+</body>
+</html>
