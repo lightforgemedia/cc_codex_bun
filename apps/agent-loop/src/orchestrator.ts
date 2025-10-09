@@ -9,6 +9,7 @@
 
 import { IssueQueue, type Issue, type IssueState, retryLogger } from "@adls/core/types";
 import type { ToolContext, ToolResult } from "@adls/core/types";
+import { RollbackManager } from "@adls/core/rollback-manager";
 import {
   PlannerPlugin,
   CodeGeneratorPlugin,
@@ -69,6 +70,7 @@ export class Orchestrator {
   private typescriptCompilerPlugin: TypeScriptCompilerPlugin;
   private testRunnerPlugin: TestRunnerPlugin;
   private codexReviewPlugin: CodexReviewPlugin;
+  private rollbackManager: RollbackManager;
 
   constructor(config: OrchestratorConfig = {}) {
     this.config = {
@@ -103,6 +105,15 @@ export class Orchestrator {
       saveArtifacts: true,
       artifactsDir: ".agent-loop/artifacts",
       repoRoot: process.cwd()
+    });
+
+    // Initialize rollback manager
+    this.rollbackManager = new RollbackManager({
+      checkpointsDir: ".agent-loop/checkpoints",
+      repoRoot: process.cwd(),
+      autoRollback: true,
+      testFailureThreshold: 0.1,    // 10% test failure triggers rollback
+      coverageDropThreshold: 0.05   // 5% coverage drop triggers rollback
     });
 
     // Register stage handlers
@@ -404,6 +415,15 @@ export class Orchestrator {
     }
 
     try {
+      // Create checkpoint before implementing (for rollback safety)
+      if (issue.metadata.attempts === 0) {
+        await this.rollbackManager.createCheckpoint(issue.id, 'implement', {
+          testsPassed: 0,
+          testsFailed: 0,
+          coverage: issue.metadata.coverage || 0
+        });
+      }
+
       // Merge findings from both verify and review stages for retry feedback
       const allPreviousErrors = [
         ...(issue.metadata.verifyFindings || []),
@@ -567,6 +587,22 @@ export class Orchestrator {
         const allFindings = validationResults.flatMap(r => r.findings);
         const errorFindings = allFindings.filter(f => f.severity === "error");
 
+        // Check if we should rollback based on test metrics
+        const testsPassed = testResult.validation?.passed ?
+          (testResult.validation.findings?.filter((f: any) => f.severity !== "error").length || 0) : 0;
+        const testsFailed = testResult.validation?.findings?.filter((f: any) => f.severity === "error").length || 0;
+
+        const rollbackDecision = await this.rollbackManager.shouldRollback(issue.id, {
+          testsPassed,
+          testsFailed,
+          coverage: issue.metadata.coverage || 0
+        });
+
+        if (rollbackDecision.shouldRollback) {
+          console.log(`   ⏪ Auto-rollback triggered: ${rollbackDecision.reason}`);
+          await this.rollbackManager.rollback(issue.id);
+        }
+
         return {
           success: false,
           nextState: "verify",
@@ -683,6 +719,19 @@ export class Orchestrator {
         // Collect all findings
         const allFindings = validationResults.flatMap(r => r.findings);
         const errorFindings = allFindings.filter(f => f.severity === "error");
+
+        // Check if we should rollback (review failures count as test failures)
+        const reviewErrors = errorFindings.length;
+        const rollbackDecision = await this.rollbackManager.shouldRollback(issue.id, {
+          testsPassed: 0,
+          testsFailed: reviewErrors,
+          coverage: issue.metadata.coverage || 0
+        });
+
+        if (rollbackDecision.shouldRollback) {
+          console.log(`   ⏪ Auto-rollback triggered: ${rollbackDecision.reason}`);
+          await this.rollbackManager.rollback(issue.id);
+        }
 
         return {
           success: false,

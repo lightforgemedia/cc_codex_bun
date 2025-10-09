@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./types": "./src/types.ts",
-    "./policy": "./src/policy.ts"
+    "./policy": "./src/policy.ts",
+    "./rollback-manager": "./src/rollback-manager.ts"
   }
 }
