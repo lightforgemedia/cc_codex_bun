@@ -35,6 +35,26 @@ interface StageResult {
 }
 
 /**
+ * Auto-merge policy configuration
+ */
+interface AutoMergePolicy {
+  /** Whether auto-merge is enabled */
+  enabled: boolean;
+  /** Minimum test coverage percentage (0-100) */
+  minTestCoverage: number;
+  /** Maximum risk score (0-100) */
+  maxRiskScore: number;
+  /** Require all validators to pass */
+  requireAllValidators: boolean;
+  /** Labels that allow auto-merge */
+  allowedLabels: string[];
+  /** Labels that block auto-merge */
+  blockedLabels: string[];
+  /** Number of required approvals (0 for full autonomy) */
+  requiredApprovals: number;
+}
+
+/**
  * Orchestrator configuration
  */
 interface OrchestratorConfig {
@@ -46,6 +66,8 @@ interface OrchestratorConfig {
   continuous?: boolean;
   /** Interval between queue checks (ms) */
   pollInterval?: number;
+  /** Auto-merge policy */
+  autoMergePolicy?: Partial<AutoMergePolicy>;
 
   /** Optional plugin overrides (for testing with mocks) */
   plugins?: {
@@ -62,7 +84,10 @@ interface OrchestratorConfig {
  */
 export class Orchestrator {
   private queue: IssueQueue;
-  private config: Required<OrchestratorConfig>;
+  private config: Required<Omit<OrchestratorConfig, 'autoMergePolicy' | 'plugins'>> & {
+    autoMergePolicy: AutoMergePolicy;
+    plugins?: OrchestratorConfig['plugins'];
+  };
   private running: boolean = false;
   private stageHandlers: Map<IssueState, StageHandler>;
   private plannerPlugin: PlannerPlugin;
@@ -73,11 +98,27 @@ export class Orchestrator {
   private rollbackManager: RollbackManager;
 
   constructor(config: OrchestratorConfig = {}) {
+    // Default auto-merge policy (conservative settings)
+    const defaultAutoMergePolicy: AutoMergePolicy = {
+      enabled: false,  // Disabled by default for safety
+      minTestCoverage: 80,
+      maxRiskScore: 30,
+      requireAllValidators: true,
+      allowedLabels: ["enhancement", "bug", "documentation"],
+      blockedLabels: ["breaking-change", "security", "needs-review"],
+      requiredApprovals: 0  // Full autonomy when enabled
+    };
+
     this.config = {
       queuePath: config.queuePath || ".agent-loop/queue-state.json",
       maxConcurrent: config.maxConcurrent || 3,
       continuous: config.continuous ?? false,
-      pollInterval: config.pollInterval || 5000
+      pollInterval: config.pollInterval || 5000,
+      autoMergePolicy: {
+        ...defaultAutoMergePolicy,
+        ...(config.autoMergePolicy || {})
+      },
+      plugins: config.plugins
     };
 
     this.queue = new IssueQueue({
@@ -835,6 +876,34 @@ export class Orchestrator {
         console.log(`   ✅ No merge conflicts detected`);
       }
 
+      // Phase 3: Auto-Merge Logic
+      const riskScore = this.calculateRiskScore(issue);
+      console.log(`   📊 Risk score: ${riskScore}/100`);
+
+      const mergeDecision = this.shouldAutoMerge(issue, riskScore);
+
+      let autoMerged = false;
+      let autoMergeError: string | undefined;
+
+      if (mergeDecision.allowed) {
+        console.log(`   ✅ Auto-merge approved: ${mergeDecision.reason}`);
+
+        // Enable auto-merge
+        const mergeResult = await this.autoMergePR(prNumber);
+
+        if (mergeResult.success) {
+          autoMerged = true;
+          console.log(`   🎉 Auto-merge enabled! PR will merge automatically when checks pass.`);
+        } else {
+          autoMergeError = mergeResult.error;
+          console.warn(`   ⚠️  Auto-merge failed: ${mergeResult.error}`);
+          console.warn(`   ℹ️  PR created successfully, manual merge required`);
+        }
+      } else {
+        console.log(`   ℹ️  Auto-merge not allowed: ${mergeDecision.reason}`);
+        console.log(`   ℹ️  PR created successfully, manual merge required`);
+      }
+
       return {
         success: true,
         nextState: "done",
@@ -843,7 +912,11 @@ export class Orchestrator {
           prBody,
           prNumber,
           prUrl,
-          readyForPR: true
+          readyForPR: true,
+          riskScore,
+          autoMerged,
+          autoMergeReason: mergeDecision.reason,
+          autoMergeError
         }
       };
     } catch (error) {
@@ -1146,6 +1219,158 @@ export class Orchestrator {
     body += `Closes #${issue.id}\n`;
 
     return body;
+  }
+
+  /**
+   * Calculate risk score for auto-merge decision (0-100, lower is safer)
+   */
+  private calculateRiskScore(issue: Issue): number {
+    let score = 0;
+
+    // Factor 1: Complexity (0-40 points)
+    // Higher complexity = higher risk
+    const complexity = issue.metadata.planJson?.complexity || 5;
+    score += (complexity / 10) * 40;
+
+    // Factor 2: File count (0-20 points)
+    // More files = higher risk
+    const fileCount = (issue.metadata.files || []).length;
+    if (fileCount > 20) {
+      score += 20;
+    } else if (fileCount > 10) {
+      score += 15;
+    } else if (fileCount > 5) {
+      score += 10;
+    } else {
+      score += 5;
+    }
+
+    // Factor 3: Retry attempts (0-20 points)
+    // More retries = higher risk (code was problematic)
+    const attempts = issue.metadata.attempts || 0;
+    score += Math.min(attempts * 5, 20);
+
+    // Factor 4: Validation findings (0-20 points)
+    // Even if passed, warnings indicate risk
+    const allFindings = [
+      ...(issue.metadata.verifyFindings || []),
+      ...(issue.metadata.reviewFindings || [])
+    ];
+    const warningCount = allFindings.filter((f: any) => f.severity === "warning").length;
+    score += Math.min(warningCount * 2, 20);
+
+    // Ensure score is in range 0-100
+    return Math.min(Math.max(Math.round(score), 0), 100);
+  }
+
+  /**
+   * Check if PR should be auto-merged based on policy and risk
+   */
+  private shouldAutoMerge(issue: Issue, riskScore: number): { allowed: boolean; reason: string } {
+    const policy = this.config.autoMergePolicy;
+
+    // Check 1: Auto-merge enabled
+    if (!policy.enabled) {
+      return {
+        allowed: false,
+        reason: "Auto-merge is disabled in policy"
+      };
+    }
+
+    // Check 2: Risk score threshold
+    if (riskScore > policy.maxRiskScore) {
+      return {
+        allowed: false,
+        reason: `Risk score (${riskScore}) exceeds threshold (${policy.maxRiskScore})`
+      };
+    }
+
+    // Check 3: All validators passed (if required)
+    if (policy.requireAllValidators) {
+      const validationResults = issue.metadata.validationResults || [];
+      const allPassed = validationResults.every((r: any) => r.passed);
+
+      if (!allPassed) {
+        return {
+          allowed: false,
+          reason: "Not all validators passed"
+        };
+      }
+    }
+
+    // Check 4: Test coverage (if available)
+    if (issue.metadata.coverage !== undefined) {
+      if (issue.metadata.coverage < policy.minTestCoverage) {
+        return {
+          allowed: false,
+          reason: `Test coverage (${issue.metadata.coverage}%) below threshold (${policy.minTestCoverage}%)`
+        };
+      }
+    }
+
+    // Check 5: Label restrictions
+    const issueLabels = issue.labels || [];
+
+    // Check blocked labels
+    const hasBlockedLabel = issueLabels.some(label =>
+      policy.blockedLabels.includes(label)
+    );
+    if (hasBlockedLabel) {
+      const blockedLabel = issueLabels.find(label => policy.blockedLabels.includes(label));
+      return {
+        allowed: false,
+        reason: `Issue has blocked label: ${blockedLabel}`
+      };
+    }
+
+    // Check allowed labels (if list is not empty, at least one must match)
+    if (policy.allowedLabels.length > 0) {
+      const hasAllowedLabel = issueLabels.some(label =>
+        policy.allowedLabels.includes(label)
+      );
+      if (!hasAllowedLabel) {
+        return {
+          allowed: false,
+          reason: `Issue does not have any allowed labels: ${policy.allowedLabels.join(", ")}`
+        };
+      }
+    }
+
+    // All checks passed
+    return {
+      allowed: true,
+      reason: `Risk score: ${riskScore}/100, all validation checks passed`
+    };
+  }
+
+  /**
+   * Enable auto-merge on a PR using gh CLI
+   */
+  private async autoMergePR(prNumber: number): Promise<{ success: boolean; error?: string }> {
+    const { execSync } = await import("node:child_process");
+
+    try {
+      console.log(`   🔀 Enabling auto-merge for PR #${prNumber}...`);
+
+      // Enable auto-merge with squash merge
+      execSync(
+        `gh pr merge ${prNumber} --auto --squash`,
+        { encoding: "utf-8", stdio: "pipe" }
+      );
+
+      console.log(`   ✅ Auto-merge enabled for PR #${prNumber}`);
+
+      return { success: true };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+
+      console.error(`   ❌ Failed to enable auto-merge: ${errorMessage}`);
+
+      return {
+        success: false,
+        error: errorMessage
+      };
+    }
   }
 
   /**
