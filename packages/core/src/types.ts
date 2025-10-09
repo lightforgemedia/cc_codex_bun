@@ -1,3 +1,11 @@
+// Re-export IssueQueue types for orchestration
+export type { Issue, IssueState, IssueMetadata, QueueConfig } from "./issue-queue";
+export { IssueQueue } from "./issue-queue";
+
+// Re-export retry logger
+export { RetryLogger, retryLogger } from "./retry-logger";
+export type { RetryEvent, RetryEventType } from "./retry-logger";
+
 export type Severity = "error" | "warning" | "info";
 
 export interface Finding {
@@ -13,14 +21,12 @@ export interface Validation {
   passed: boolean;
   findings: Finding[];
   suggestions: string[];
+  escalate?: boolean;
 }
-
-export type IssueState =
-  | "ready" | "plan" | "implement" | "verify" | "review" | "integrate" | "done" | "failed" | "blocked";
 
 export interface ToolContext {
   issueId: number;
-  stage: IssueState;
+  stage: "plan" | "implement" | "verify" | "review" | "integrate";
   env: Record<string, string>;
   files?: string[];
   previousResults?: ToolResult[];
