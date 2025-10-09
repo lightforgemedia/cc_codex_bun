@@ -1,0 +1,15 @@
+{
+  "name": "@examples/retry-utility",
+  "version": "1.0.0",
+  "description": "Deterministic retry utility with exponential backoff and jitter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "type-check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "bun-types": "latest",
+    "typescript": "^5.4.0"
+  }
+}

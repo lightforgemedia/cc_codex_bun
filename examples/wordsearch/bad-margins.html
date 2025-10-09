@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Word Search - Invalid Margins Test</title>
+    <style>
+        @page { size: 6in 9in; margin: 0; }
+
+        body {
+            margin: 0;
+            padding: 0;
+            width: 432px;  /* 6 inches @ 72dpi */
+            height: 648px; /* 9 inches @ 72dpi */
+            font-family: 'Arial', sans-serif;
+            background: white;
+        }
+
+        .puzzle-grid {
+            margin: 10px;  /* TOO SMALL - should be ≥36px */
+        }
+
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 2px;
+            font-size: 14px;
+        }
+
+        .grid-cell {
+            aspect-ratio: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #666;
+        }
+
+        .word-list {
+            margin: 20px;  /* Also too small */
+        }
+    </style>
+</head>
+<body>
+    <div class="puzzle-grid">
+        <div class="grid-container">
+            <div class="grid-cell">P</div>
+            <div class="grid-cell">U</div>
+            <div class="grid-cell">Z</div>
+            <div class="grid-cell">Z</div>
+            <div class="grid-cell">L</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">E</div>
+            <div class="grid-cell">S</div>
+            <div class="grid-cell">T</div>
+            <div class="grid-cell">X</div>
+            <div class="grid-cell">Y</div>
+        </div>
+    </div>
+    <div class="word-list">
+        <h3>Words to Find:</h3>
+        <ul>
+            <li>PUZZLE</li>
+            <li>TEST</li>
+        </ul>
+    </div>
+</body>
+</html>
