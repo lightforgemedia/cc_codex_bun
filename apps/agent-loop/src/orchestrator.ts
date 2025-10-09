@@ -788,6 +788,23 @@ export class Orchestrator {
     console.log(`   🔀 INTEGRATE stage: Creating PR`);
 
     try {
+      // Phase 2: Pre-PR Validation
+      console.log(`   🔍 Validating code quality...`);
+
+      const validation = await this.validatePrePR(issue);
+      if (!validation.valid) {
+        return {
+          success: false,
+          nextState: "integrate",
+          error: `Pre-PR validation failed: ${validation.reason}`
+        };
+      }
+
+      console.log(`   ✅ Pre-PR validation passed`);
+
+      // Phase 2: Branch Safety Check
+      await this.ensureSafeBranch();
+
       // Extract metadata for PR body
       const planJson = issue.metadata.planJson;
       const files = issue.metadata.files || [];
@@ -806,6 +823,17 @@ export class Orchestrator {
       // Create PR using gh CLI
       console.log(`   📄 Creating pull request...`);
       const { prNumber, prUrl } = await this.createPullRequest(issue.id, prTitle, prBody);
+
+      // Phase 2: Conflict Detection (after branch created)
+      const branchName = `adls/issue-${issue.id}`;
+      const conflictCheck = await this.checkForConflicts(branchName);
+
+      if (conflictCheck.hasConflicts) {
+        console.warn(`   ⚠️  ${conflictCheck.details}`);
+        console.warn(`   ⚠️  PR created but may need manual conflict resolution`);
+      } else {
+        console.log(`   ✅ No merge conflicts detected`);
+      }
 
       return {
         success: true,
@@ -826,6 +854,144 @@ export class Orchestrator {
         nextState: "integrate",
         error: error instanceof Error ? error.message : String(error)
       };
+    }
+  }
+
+  /**
+   * Validate issue is ready for PR creation
+   */
+  private async validatePrePR(issue: Issue): Promise<{ valid: boolean; reason?: string }> {
+    // Check all validation results passed
+    const validationResults = issue.metadata.validationResults || [];
+
+    if (validationResults.length === 0) {
+      return {
+        valid: false,
+        reason: "No validation results found - code hasn't been validated"
+      };
+    }
+
+    const allPassed = validationResults.every((r: any) => r.passed);
+    if (!allPassed) {
+      const failedValidators = validationResults
+        .filter((r: any) => !r.passed)
+        .map((r: any) => r.validator)
+        .join(", ");
+
+      return {
+        valid: false,
+        reason: `Not all validators passed: ${failedValidators}`
+      };
+    }
+
+    // Check no critical findings remain
+    const allFindings = [
+      ...(issue.metadata.verifyFindings || []),
+      ...(issue.metadata.reviewFindings || [])
+    ];
+    const criticalFindings = allFindings.filter((f: any) => f.severity === "error");
+
+    if (criticalFindings.length > 0) {
+      return {
+        valid: false,
+        reason: `${criticalFindings.length} critical finding(s) remain`
+      };
+    }
+
+    // Check required metadata is present
+    if (!issue.metadata.files || issue.metadata.files.length === 0) {
+      return {
+        valid: false,
+        reason: "No files generated"
+      };
+    }
+
+    if (!issue.metadata.planJson) {
+      return {
+        valid: false,
+        reason: "No implementation plan found"
+      };
+    }
+
+    return { valid: true };
+  }
+
+  /**
+   * Ensure we're not on a protected branch
+   */
+  private async ensureSafeBranch(): Promise<void> {
+    const { execSync } = await import("node:child_process");
+
+    try {
+      const currentBranch = execSync("git branch --show-current", {
+        encoding: "utf-8",
+        stdio: "pipe"
+      }).trim();
+
+      const protectedBranches = ["main", "master", "production", "prod"];
+
+      if (protectedBranches.includes(currentBranch)) {
+        throw new Error(
+          `Cannot create PR from protected branch: ${currentBranch}. ` +
+          `Please ensure code is generated on a working branch.`
+        );
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("protected branch")) {
+        throw error;
+      }
+      // Other errors (like git not found) are less critical
+      console.warn(`   ⚠️  Could not verify branch safety: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Check for potential merge conflicts with main
+   */
+  private async checkForConflicts(branchName: string): Promise<{ hasConflicts: boolean; details?: string }> {
+    const { execSync } = await import("node:child_process");
+
+    try {
+      // Fetch latest main to ensure we have up-to-date remote
+      console.log(`   🔄 Fetching latest main...`);
+      execSync("git fetch origin main", { stdio: "pipe" });
+
+      // Get the merge base between our branch and origin/main
+      const mergeBase = execSync(
+        `git merge-base ${branchName} origin/main`,
+        { encoding: "utf-8", stdio: "pipe" }
+      ).trim();
+
+      // Check if merge would have conflicts using merge-tree
+      const mergeTreeOutput = execSync(
+        `git merge-tree ${mergeBase} ${branchName} origin/main`,
+        { encoding: "utf-8", stdio: "pipe" }
+      );
+
+      // If merge-tree output contains conflict markers, there are conflicts
+      const hasConflicts = mergeTreeOutput.includes("<<<<<<<") ||
+                          mergeTreeOutput.includes(">>>>>>>") ||
+                          mergeTreeOutput.includes("=======");
+
+      if (hasConflicts) {
+        // Extract file names with conflicts
+        const conflictFiles = mergeTreeOutput
+          .split("\n")
+          .filter(line => line.includes("+<<<<<<<"))
+          .map(line => line.split(":")[0])
+          .filter(Boolean);
+
+        return {
+          hasConflicts: true,
+          details: `Conflicts detected in ${conflictFiles.length} file(s): ${conflictFiles.slice(0, 3).join(", ")}${conflictFiles.length > 3 ? "..." : ""}`
+        };
+      }
+
+      return { hasConflicts: false };
+    } catch (error) {
+      // If conflict detection fails, log warning but don't block PR
+      console.warn(`   ⚠️  Could not check for conflicts: ${error instanceof Error ? error.message : String(error)}`);
+      return { hasConflicts: false };
     }
   }
 
@@ -893,8 +1059,37 @@ export class Orchestrator {
 
       return { prNumber, prUrl };
     } catch (error) {
+      // Enhanced error handling with specific messages
+      const errorMessage = error instanceof Error ? error.message : String(error);
+
+      // Check for common error scenarios
+      if (errorMessage.includes("gh: command not found") || errorMessage.includes("gh:") && errorMessage.includes("not found")) {
+        throw new Error(
+          `GitHub CLI (gh) not found. Please install it: https://cli.github.com/`
+        );
+      }
+
+      if (errorMessage.includes("authentication") || errorMessage.includes("auth")) {
+        throw new Error(
+          `GitHub CLI not authenticated. Run: gh auth login`
+        );
+      }
+
+      if (errorMessage.includes("remote") || errorMessage.includes("origin")) {
+        throw new Error(
+          `Git remote 'origin' not configured or unreachable: ${errorMessage}`
+        );
+      }
+
+      if (errorMessage.includes("Permission denied") || errorMessage.includes("403")) {
+        throw new Error(
+          `Permission denied. Check repository access and gh CLI token scopes.`
+        );
+      }
+
+      // Generic error with original message
       throw new Error(
-        `Failed to create PR: ${error instanceof Error ? error.message : String(error)}`
+        `Failed to create PR: ${errorMessage}`
       );
     }
   }
