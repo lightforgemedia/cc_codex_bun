@@ -29,48 +29,63 @@ private async createPullRequest(
   const { execSync } = await import("node:child_process");
 
   try {
-    // Create feature branch
-    const branchName = `adls/issue-${issueId}`;
+    const startingBranch = execSync("git branch --show-current", {
+      encoding: "utf-8",
+      stdio: "pipe"
+    }).trim();
 
-    // Check if branch exists
     try {
-      execSync(`git rev-parse --verify ${branchName}`, { stdio: "pipe" });
-      // Branch exists, delete it
-      execSync(`git branch -D ${branchName}`, { stdio: "pipe" });
-    } catch {
-      // Branch doesn't exist, continue
+      // Create feature branch
+      const branchName = `adls/issue-${issueId}`;
+
+      // Check if branch exists
+      try {
+        execSync(`git rev-parse --verify ${branchName}`, { stdio: "pipe" });
+        // Branch exists, delete it
+        execSync(`git branch -D ${branchName}`, { stdio: "pipe" });
+      } catch {
+        // Branch doesn't exist, continue
+      }
+
+      // Create and checkout branch
+      execSync(`git checkout -b ${branchName}`, { stdio: "pipe" });
+
+      // Stage all generated files
+      execSync("git add .", { stdio: "pipe" });
+
+      // Commit with issue title
+      execSync(
+        `git -c user.name="ADLS Bot" -c user.email="adls@localhost" commit -m "${title}\n\n${body}"`,
+        { stdio: "pipe" }
+      );
+
+      // Push to remote
+      execSync(`git push -u origin ${branchName}`, { stdio: "pipe" });
+
+      // Create PR using gh CLI
+      const prOutput = execSync(
+        `gh pr create --title "${title}" --body "${body}" --head ${branchName}`,
+        { encoding: "utf-8" }
+      );
+
+      // Extract PR URL from output
+      const prUrl = prOutput.trim().split("\n").pop() || "";
+
+      // Get PR number from URL
+      const prNumber = parseInt(prUrl.split("/").pop() || "0");
+
+      console.log(`   ✅ PR created: ${prUrl}`);
+
+      return { prNumber, prUrl };
+    } finally {
+      // Restore original branch/HEAD so the orchestrator can continue safely
+      execSync(`git checkout ${startingBranch}`, { stdio: "pipe" });
+      try {
+        execSync(`git reset --hard origin/${startingBranch}`, { stdio: "pipe" });
+      } catch {
+        execSync("git reset --hard", { stdio: "pipe" });
+      }
     }
-
-    // Create and checkout branch
-    execSync(`git checkout -b ${branchName}`, { stdio: "pipe" });
-
-    // Stage all generated files
-    execSync("git add .", { stdio: "pipe" });
-
-    // Commit with issue title
-    execSync(
-      `git -c user.name="ADLS Bot" -c user.email="adls@localhost" commit -m "${title}\n\n${body}"`,
-      { stdio: "pipe" }
-    );
-
-    // Push to remote
-    execSync(`git push -u origin ${branchName}`, { stdio: "pipe" });
-
-    // Create PR using gh CLI
-    const prOutput = execSync(
-      `gh pr create --title "${title}" --body "${body}" --head ${branchName}`,
-      { encoding: "utf-8" }
-    );
-
-    // Extract PR URL from output
-    const prUrl = prOutput.trim().split("\n").pop() || "";
-
-    // Get PR number from URL
-    const prNumber = parseInt(prUrl.split("/").pop() || "0");
-
-    console.log(`   ✅ PR created: ${prUrl}`);
-
-    return { prNumber, prUrl };
   } catch (error) {
     throw new Error(
       `Failed to create PR: ${error instanceof Error ? error.message : String(error)}`
@@ -101,6 +116,8 @@ return {
 - ✅ Git identity configured (already fixed)
 - ✅ GitHub CLI (`gh`) authenticated
 - ✅ Remote repository configured
+- ✅ Repository returns to original branch/HEAD after PR creation helper runs
+  _(If the starting branch has no upstream, the helper falls back to `git reset --hard`.)_
 
 **Testing:**
 ```bash
@@ -269,6 +286,8 @@ private async shouldAutoMerge(
   return { merge: true, reason: "All auto-merge conditions met" };
 }
 ```
+
+> **Coverage Note:** Coverage values are not persisted today (the rollback trigger is intentionally commented out). Keep the coverage requirement dormant until the VERIFY stage records reliable coverage metrics.
 
 ### 3.4 Execute Auto-Merge
 
@@ -463,6 +482,7 @@ ${context.prUrl ? `**PR:** ${context.prUrl}` : ""}
 - Test auto-merge with low-risk issue
 - Test escalation with failing checks
 - Verify GitHub comments created
+- Confirm repository returns to the original branch/HEAD after automation scripts run
 
 ---
 

@@ -35,6 +35,23 @@ interface StageResult {
 }
 
 /**
+ * Autonomy level (Phase 4: Progressive Autonomy)
+ */
+type AutonomyLevel = "manual" | "semi-auto" | "full-auto";
+
+/**
+ * Autonomy stats tracking (Phase 4)
+ */
+interface AutonomyStats {
+  successfulMerges: number;
+  failedMerges: number;
+  totalAttempts: number;
+  currentLevel: AutonomyLevel;
+  changesBudget: number;
+  changesMade: number;
+}
+
+/**
  * Auto-merge policy configuration
  */
 interface AutoMergePolicy {
@@ -55,6 +72,34 @@ interface AutoMergePolicy {
 }
 
 /**
+ * Progressive autonomy configuration (Phase 4)
+ */
+interface ProgressiveAutonomyConfig {
+  /** Enable adaptive risk tolerance */
+  enabled: boolean;
+  /** Initial autonomy level */
+  initialLevel: AutonomyLevel;
+  /** Maximum autonomous changes before human approval */
+  maxChangesBudget: number;
+  /** Success rate threshold to upgrade level (0-1) */
+  upgradeThreshold: number;
+  /** Failure rate threshold to downgrade level (0-1) */
+  downgradeThreshold: number;
+}
+
+/**
+ * Escalation configuration (Phase 5)
+ */
+interface EscalationConfig {
+  /** Enable human escalation */
+  enabled: boolean;
+  /** Post GitHub comment after N failed attempts */
+  afterAttempts: number;
+  /** Include diagnostic information */
+  includeDiagnostics: boolean;
+}
+
+/**
  * Orchestrator configuration
  */
 interface OrchestratorConfig {
@@ -68,6 +113,10 @@ interface OrchestratorConfig {
   pollInterval?: number;
   /** Auto-merge policy */
   autoMergePolicy?: Partial<AutoMergePolicy>;
+  /** Progressive autonomy configuration (Phase 4) */
+  progressiveAutonomy?: Partial<ProgressiveAutonomyConfig>;
+  /** Escalation configuration (Phase 5) */
+  escalation?: Partial<EscalationConfig>;
 
   /** Optional plugin overrides (for testing with mocks) */
   plugins?: {
@@ -84,8 +133,10 @@ interface OrchestratorConfig {
  */
 export class Orchestrator {
   private queue: IssueQueue;
-  private config: Required<Omit<OrchestratorConfig, 'autoMergePolicy' | 'plugins'>> & {
+  private config: Required<Omit<OrchestratorConfig, 'autoMergePolicy' | 'progressiveAutonomy' | 'escalation' | 'plugins'>> & {
     autoMergePolicy: AutoMergePolicy;
+    progressiveAutonomy: ProgressiveAutonomyConfig;
+    escalation: EscalationConfig;
     plugins?: OrchestratorConfig['plugins'];
   };
   private running: boolean = false;
@@ -96,6 +147,7 @@ export class Orchestrator {
   private testRunnerPlugin: TestRunnerPlugin;
   private codexReviewPlugin: CodexReviewPlugin;
   private rollbackManager: RollbackManager;
+  private autonomyStats: AutonomyStats;
 
   constructor(config: OrchestratorConfig = {}) {
     // Default auto-merge policy (conservative settings)
@@ -109,6 +161,22 @@ export class Orchestrator {
       requiredApprovals: 0  // Full autonomy when enabled
     };
 
+    // Default progressive autonomy configuration (Phase 4)
+    const defaultProgressiveAutonomy: ProgressiveAutonomyConfig = {
+      enabled: false,  // Disabled by default
+      initialLevel: "manual",
+      maxChangesBudget: 100,
+      upgradeThreshold: 0.90,  // 90% success rate to upgrade
+      downgradeThreshold: 0.70  // <70% success rate to downgrade
+    };
+
+    // Default escalation configuration (Phase 5)
+    const defaultEscalation: EscalationConfig = {
+      enabled: true,  // Enabled by default
+      afterAttempts: 3,
+      includeDiagnostics: true
+    };
+
     this.config = {
       queuePath: config.queuePath || ".agent-loop/queue-state.json",
       maxConcurrent: config.maxConcurrent || 3,
@@ -118,8 +186,20 @@ export class Orchestrator {
         ...defaultAutoMergePolicy,
         ...(config.autoMergePolicy || {})
       },
+      progressiveAutonomy: {
+        ...defaultProgressiveAutonomy,
+        ...(config.progressiveAutonomy || {})
+      },
+      escalation: {
+        ...defaultEscalation,
+        ...(config.escalation || {})
+      },
       plugins: config.plugins
     };
+
+    // Initialize autonomy stats (Phase 4)
+    const statsPath = `${this.config.queuePath.replace('.json', '')}-autonomy-stats.json`;
+    this.autonomyStats = this.loadAutonomyStats(statsPath);
 
     this.queue = new IssueQueue({
       persistencePath: this.config.queuePath
@@ -1371,6 +1451,31 @@ export class Orchestrator {
         error: errorMessage
       };
     }
+  }
+
+  /**
+   * Load autonomy stats from persistence file (Phase 4)
+   */
+  private loadAutonomyStats(path: string): AutonomyStats {
+    try {
+      const { existsSync, readFileSync } = require("node:fs");
+      if (existsSync(path)) {
+        const data = JSON.parse(readFileSync(path, "utf-8"));
+        return data as AutonomyStats;
+      }
+    } catch (error) {
+      console.warn(`Failed to load autonomy stats: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    // Return default stats
+    return {
+      successfulMerges: 0,
+      failedMerges: 0,
+      totalAttempts: 0,
+      currentLevel: this.config?.progressiveAutonomy?.initialLevel || "manual",
+      changesBudget: this.config?.progressiveAutonomy?.maxChangesBudget || 100,
+      changesMade: 0
+    };
   }
 
   /**
