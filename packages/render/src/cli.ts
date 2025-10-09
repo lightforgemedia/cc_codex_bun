@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { renderFileToPng } from "./screenshot.ts";
+import { renderFileToPng } from "./screenshot";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
