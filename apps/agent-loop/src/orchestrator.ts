@@ -798,20 +798,14 @@ export class Orchestrator {
       const prBody = this.buildPRBody(issue, planJson, files, generator);
 
       console.log(`   📝 PR Title: ${prTitle}`);
-      console.log(`   📄 Creating pull request...`);
-
-      // Create PR using gh CLI
-      // Note: This assumes we're on a feature branch
-      // For now, we'll skip auto-merge and require human review
-      console.log(`   ✅ Generated code ready for PR`);
       console.log(`   📊 Summary:`);
       console.log(`      - Files: ${files.length}`);
       console.log(`      - Generator: ${generator}`);
       console.log(`      - Plan complexity: ${planJson?.complexity || "N/A"}/10`);
 
-      // For autonomous operation, you would run:
-      // await this.createPullRequest(issue.id, prTitle, prBody);
-      // For now, we just mark as done
+      // Create PR using gh CLI
+      console.log(`   📄 Creating pull request...`);
+      const { prNumber, prUrl } = await this.createPullRequest(issue.id, prTitle, prBody);
 
       return {
         success: true,
@@ -819,6 +813,8 @@ export class Orchestrator {
         metadata: {
           prTitle,
           prBody,
+          prNumber,
+          prUrl,
           readyForPR: true
         }
       };
@@ -830,6 +826,76 @@ export class Orchestrator {
         nextState: "integrate",
         error: error instanceof Error ? error.message : String(error)
       };
+    }
+  }
+
+  /**
+   * Create a pull request on GitHub
+   */
+  private async createPullRequest(
+    issueId: number,
+    title: string,
+    body: string
+  ): Promise<{ prNumber: number; prUrl: string }> {
+    const { execSync } = await import("node:child_process");
+
+    try {
+      // Create feature branch
+      const branchName = `adls/issue-${issueId}`;
+      console.log(`   🌿 Creating branch: ${branchName}`);
+
+      // Check if branch exists
+      try {
+        execSync(`git rev-parse --verify ${branchName}`, { stdio: "pipe" });
+        // Branch exists, delete it
+        console.log(`   🗑️  Deleting existing branch: ${branchName}`);
+        execSync(`git branch -D ${branchName}`, { stdio: "pipe" });
+      } catch {
+        // Branch doesn't exist, continue
+      }
+
+      // Create and checkout branch
+      execSync(`git checkout -b ${branchName}`, { stdio: "pipe" });
+
+      // Stage all generated files
+      execSync("git add .", { stdio: "pipe" });
+
+      // Escape special characters in title and body for shell
+      const escapedTitle = title.replace(/"/g, '\\"');
+      const escapedBody = body.replace(/"/g, '\\"').replace(/\$/g, '\\$');
+
+      // Commit with issue title and bot identity
+      execSync(
+        `git -c user.name="ADLS Bot" -c user.email="adls@localhost" commit -m "${escapedTitle}\n\n${escapedBody}"`,
+        { stdio: "pipe" }
+      );
+
+      console.log(`   📤 Pushing branch to origin...`);
+
+      // Push to remote
+      execSync(`git push -u origin ${branchName}`, { stdio: "pipe" });
+
+      console.log(`   📝 Creating pull request with gh CLI...`);
+
+      // Create PR using gh CLI with heredoc for body to avoid escaping issues
+      const prOutput = execSync(
+        `gh pr create --title "${escapedTitle}" --body "${escapedBody}" --head ${branchName}`,
+        { encoding: "utf-8" }
+      );
+
+      // Extract PR URL from output (last line)
+      const prUrl = prOutput.trim().split("\n").pop() || "";
+
+      // Get PR number from URL
+      const prNumber = parseInt(prUrl.split("/").pop() || "0");
+
+      console.log(`   ✅ PR created: ${prUrl}`);
+
+      return { prNumber, prUrl };
+    } catch (error) {
+      throw new Error(
+        `Failed to create PR: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 
