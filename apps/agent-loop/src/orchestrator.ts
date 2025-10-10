@@ -629,6 +629,9 @@ export class Orchestrator {
             // Don't fail the stage - continue to verification
           }
         }
+
+        // Apply Bun-friendly TypeScript configuration fixes
+        await this.fixTypeScriptConfig(projectPath);
       }
 
       return {
@@ -799,6 +802,63 @@ export class Orchestrator {
     // For other structures, try to find directory with package.json
     // For now, just return the parent directory of the first file
     return parts.slice(0, -1).join("/");
+  }
+
+  /**
+   * Fix TypeScript configuration after code generation
+   * Applies Bun-friendly settings to generated tsconfig.json
+   */
+  private async fixTypeScriptConfig(projectPath: string): Promise<void> {
+    const { readFileSync, writeFileSync, existsSync } = await import("node:fs");
+    const { join } = await import("node:path");
+
+    const tsconfigPath = join(process.cwd(), projectPath, "tsconfig.json");
+
+    if (!existsSync(tsconfigPath)) {
+      return;
+    }
+
+    try {
+      console.log(`   🔧 Applying Bun-friendly TypeScript configuration...`);
+
+      const tsconfigContent = readFileSync(tsconfigPath, "utf-8");
+      const tsconfig = JSON.parse(tsconfigContent);
+
+      let modified = false;
+
+      // Fix 1: Change module to ESNext (Bun-compatible)
+      if (tsconfig.compilerOptions?.module === "NodeNext") {
+        tsconfig.compilerOptions.module = "ESNext";
+        modified = true;
+      }
+
+      // Fix 2: Change moduleResolution to Bundler (Bun-compatible)
+      if (tsconfig.compilerOptions?.moduleResolution === "NodeNext") {
+        tsconfig.compilerOptions.moduleResolution = "Bundler";
+        modified = true;
+      }
+
+      // Fix 3: Ensure bun-types is in types array (needed for bun:test imports)
+      if (!tsconfig.compilerOptions) {
+        tsconfig.compilerOptions = {};
+      }
+      if (!Array.isArray(tsconfig.compilerOptions.types)) {
+        tsconfig.compilerOptions.types = ["bun-types"];
+        modified = true;
+      } else if (!tsconfig.compilerOptions.types.includes("bun-types")) {
+        tsconfig.compilerOptions.types.push("bun-types");
+        modified = true;
+      }
+
+      if (modified) {
+        writeFileSync(tsconfigPath, JSON.stringify(tsconfig, null, 2), "utf-8");
+        console.log(`   ✅ TypeScript configuration fixed`);
+      } else {
+        console.log(`   ℹ️  TypeScript configuration already compatible`);
+      }
+    } catch (error) {
+      console.warn(`   ⚠️  Failed to fix TypeScript configuration: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**
