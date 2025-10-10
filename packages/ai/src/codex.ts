@@ -136,7 +136,7 @@ export async function codexVisionAnalyzePng(pngBase64: string, prompt: string): 
 
 /**
  * Run Codex text analysis
- * @param prompt Text prompt (will be saved to temp file if >10KB to avoid command-line length limits)
+ * @param prompt Text prompt
  * @param options Optional configuration
  * @returns Text response from Codex
  */
@@ -160,16 +160,12 @@ export async function codexTextResponse(
     args.push("-c", `reasoning.effort=${options.reasoningEffort}`);
   }
 
-  // For large prompts (>1KB), use stdin instead of command-line argument
-  // This avoids command-line length limits (typically ~128KB but shells vary)
-  const useStdin = prompt.length > 1000;
-
-  if (!useStdin) {
-    // Small prompt - pass as argument
-    args.push(prompt);
-  }
+  // ALWAYS pass prompt as command-line argument
+  // Codex CLI has a bug where stdin prompts are read AFTER generating a response,
+  // causing the process to hang indefinitely waiting for stdin input.
+  args.push(prompt);
 
   const timeout = options?.timeout || 600000;  // Default 10 minutes
-  const events = await runCodexExec(args, useStdin ? prompt : undefined, timeout);
+  const events = await runCodexExec(args, undefined, timeout);
   return extractTextFromEvents(events);
 }
