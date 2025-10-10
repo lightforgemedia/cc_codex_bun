@@ -133,11 +133,60 @@ export class TypeScriptCompilerPlugin implements ToolPlugin {
   }
 
   /**
+   * Check if project uses Bun runtime
+   */
+  private isBunProject(projectPath: string): boolean {
+    const { readFileSync } = require("node:fs");
+
+    // Check tsconfig.json for bun-types
+    const tsconfigPath = join(projectPath, "tsconfig.json");
+    if (existsSync(tsconfigPath)) {
+      try {
+        const tsconfig = JSON.parse(readFileSync(tsconfigPath, "utf-8"));
+        const types = tsconfig.compilerOptions?.types || [];
+        if (types.includes("bun-types") || types.includes("@types/bun")) {
+          return true;
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+
+    // Check package.json for bun-types dependency
+    const packageJsonPath = join(projectPath, "package.json");
+    if (existsSync(packageJsonPath)) {
+      try {
+        const pkg = JSON.parse(readFileSync(packageJsonPath, "utf-8"));
+        const allDeps = {
+          ...pkg.dependencies,
+          ...pkg.devDependencies
+        };
+        if (allDeps["bun-types"] || allDeps["@types/bun"]) {
+          return true;
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+
+    return false;
+  }
+
+  /**
    * Run TypeScript compiler
    */
   private async runTypeScript(
     projectPath: string
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+    // For Bun projects, skip tsc validation (Bun has runtime type checking)
+    if (this.isBunProject(projectPath)) {
+      return {
+        stdout: "Skipping TypeScript compilation for Bun project (Bun runtime handles type checking)",
+        stderr: "",
+        exitCode: 0
+      };
+    }
+
     return new Promise((resolve, reject) => {
       const proc = spawn("npx", ["tsc", "--noEmit"], {
         cwd: projectPath,

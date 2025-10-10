@@ -18,7 +18,7 @@ import { join } from "node:path";
  * CodexReview configuration
  */
 export interface CodexReviewConfig {
-  /** Model to use (default: gpt-4.1 for reviews) */
+  /** Model to use (default: gpt-5-codex - only supported model) */
   model?: string;
   /** Save review artifacts */
   saveArtifacts?: boolean;
@@ -39,7 +39,7 @@ export class CodexReviewPlugin implements ToolPlugin {
 
   constructor(config: CodexReviewConfig = {}) {
     this.config = {
-      model: config.model || process.env.CODEX_MODEL || "gpt-4.1",
+      model: config.model || process.env.CODEX_MODEL || "gpt-5-codex",
       saveArtifacts: config.saveArtifacts ?? true,
       artifactsDir: config.artifactsDir || ".agent-loop/artifacts",
       repoRoot: config.repoRoot || process.cwd()
