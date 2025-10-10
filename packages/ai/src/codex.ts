@@ -160,9 +160,13 @@ export async function codexTextResponse(
     args.push("-c", `reasoning.effort=${options.reasoningEffort}`);
   }
 
-  // ALWAYS pass prompt as command-line argument
-  // Codex CLI has a bug where stdin prompts are read AFTER generating a response,
-  // causing the process to hang indefinitely waiting for stdin input.
+  // Pass prompt as command-line argument (cleaner than stdin)
+  // macOS ARG_MAX is typically 256KB+ which is sufficient for code review prompts
+  // If prompts exceed 200KB, we should chunk the review or use a different approach
+  if (prompt.length > 200000) {
+    throw new Error(`Prompt too large (${prompt.length} bytes). Maximum 200KB for command-line args.`);
+  }
+
   args.push(prompt);
 
   const timeout = options?.timeout || 600000;  // Default 10 minutes
