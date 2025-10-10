@@ -15,6 +15,7 @@
     "test": "bun test",
     "render": "bun run packages/render/src/cli.ts",
     "validate": "bun run --filter='apps/agent-loop' start",
+    "package:agent": "bun run scripts/build-agent-cli.ts",
     "postinstall": "playwright install --with-deps chromium"
   },
   "devDependencies": {
