@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "start": "bun run src/main.ts"
+    "start": "bun run src/main.ts",
+    "serve": "bun run src/cli.ts --server",
+    "cli": "bun run src/cli.ts"
   },
   "dependencies": {
     "@adls/core": "workspace:*",
