@@ -1249,11 +1249,23 @@ export class Orchestrator {
       const branchName = `adls/issue-${issueId}`;
       console.log(`   🌿 Creating branch: ${branchName}`);
 
+      // Get current branch to return to it later if needed
+      const currentBranch = execSync("git branch --show-current", {
+        encoding: "utf-8",
+        stdio: "pipe"
+      }).trim();
+
       // Check if branch exists
       try {
         execSync(`git rev-parse --verify ${branchName}`, { stdio: "pipe" });
-        // Branch exists, delete it
+        // Branch exists, need to delete it
         console.log(`   🗑️  Deleting existing branch: ${branchName}`);
+
+        // If we're on the branch we want to delete, checkout a different branch first
+        if (currentBranch === branchName) {
+          execSync(`git checkout -`, { stdio: "pipe" });
+        }
+
         execSync(`git branch -D ${branchName}`, { stdio: "pipe" });
       } catch {
         // Branch doesn't exist, continue
