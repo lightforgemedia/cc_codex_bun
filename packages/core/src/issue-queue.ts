@@ -99,7 +99,7 @@ export interface IssueMetadata {
   /** Cost tracking (total tokens used) */
   totalCost?: number;
   /** Timestamps for each stage transition */
-  stageTimestamps?: Record<IssueState, string>;
+  stageTimestamps?: Partial<Record<IssueState, string>>;
 }
 
 /**
@@ -259,14 +259,19 @@ export class IssueQueue {
   /**
    * Update issue state with validation
    */
-  updateState(id: number, newState: IssueState, metadata?: Partial<IssueMetadata>): boolean {
+  updateState(
+    id: number,
+    newState: IssueState,
+    metadata?: Partial<IssueMetadata>,
+    options?: { force?: boolean }
+  ): boolean {
     const issue = this.issues.get(id);
     if (!issue) {
       return false;
     }
 
     // Validate state transition
-    if (!this.isValidTransition(issue.state, newState)) {
+    if (!options?.force && !this.isValidTransition(issue.state, newState)) {
       throw new Error(`Invalid state transition: ${issue.state} → ${newState}`);
     }
 
@@ -278,7 +283,8 @@ export class IssueQueue {
     if (!issue.metadata.stageTimestamps) {
       issue.metadata.stageTimestamps = {};
     }
-    issue.metadata.stageTimestamps[newState] = issue.updatedAt;
+    const stageTimestamps = issue.metadata.stageTimestamps;
+    stageTimestamps![newState] = issue.updatedAt;
 
     // Update metadata if provided
     if (metadata) {
