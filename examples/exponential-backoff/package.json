@@ -1,8 +1,9 @@
 {
-  "name": "@examples/exponential-backoff",
+  "name": "@adls/examples-exponential-backoff",
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "description": "Reusable exponential backoff retry helper for ADLS examples.",
   "scripts": {
     "test": "bun test",
     "type-check": "tsc --noEmit"

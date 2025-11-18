@@ -150,9 +150,12 @@ export class CodexReviewPlugin implements ToolPlugin {
     } catch (error) {
       const duration = Date.now() - startTime;
 
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`      ❌ Codex review execution error: ${errorMessage}`);
+
       findings.push({
         severity: "error",
-        message: `Codex review failed: ${error instanceof Error ? error.message : String(error)}`
+        message: `Codex review failed: ${errorMessage}`
       });
 
       return {

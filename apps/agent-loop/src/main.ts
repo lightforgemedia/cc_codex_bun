@@ -17,7 +17,7 @@ import { existsSync } from "node:fs";
 /**
  * Main orchestration function
  */
-async function runValidation(htmlPath: string, issueNumber: number) {
+export async function runValidation(htmlPath: string, issueNumber: number) {
   console.log(`\n🔍 Processing issue #${issueNumber}...`);
   console.log(`📄 HTML file: ${htmlPath}\n`);
 

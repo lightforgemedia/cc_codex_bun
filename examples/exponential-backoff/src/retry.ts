@@ -1,178 +1,126 @@
 /**
- * Runtime context supplied to retry callbacks.
- */
-export interface RetryContext {
-  /**
-   * One-based counter describing the retry attempt that is about to run.
-   */
-  readonly attempt: number;
-  /**
-   * Number of retries that remain (including the attempt described by {@link attempt}).
-   */
-  readonly retriesRemaining: number;
-  /**
-   * Delay in milliseconds before the next retry attempt executes.
-   */
-  readonly delay: number;
-}
-
-/**
- * Supported configuration options for {@link retryWithBackoff}.
+ * Options that control how {@link retryWithBackoff} performs retries.
  */
 export interface RetryOptions {
   /**
-   * Maximum number of retry attempts that will be scheduled after the initial call.
-   * Must be a non-negative integer. Defaults to {@link DEFAULT_RETRY_OPTIONS.maxRetries}.
+   * Maximum number of retry attempts after the initial call.
+   * Defaults to 3 (total attempts = maxRetries + 1).
    */
-  readonly maxRetries?: number;
+  maxRetries?: number;
   /**
-   * Delay, in milliseconds, applied before the first retry.
-   * Defaults to {@link DEFAULT_RETRY_OPTIONS.initialDelay}.
+   * Delay in milliseconds before the first retry attempt.
+   * Must be a positive number. Defaults to 100.
    */
-  readonly initialDelay?: number;
+  initialDelay?: number;
   /**
-   * Maximum delay, in milliseconds, allowed between retries.
-   * Defaults to {@link DEFAULT_RETRY_OPTIONS.maxDelay}.
+   * Maximum delay between retries in milliseconds.
+   * Must be >= initialDelay. Defaults to 10000.
    */
-  readonly maxDelay?: number;
+  maxDelay?: number;
   /**
-   * Factor applied to the delay for each subsequent retry.
-   * Defaults to {@link DEFAULT_RETRY_OPTIONS.multiplier}.
+   * Multiplier applied to the delay after every failed attempt.
+   * Must be > 0. Defaults to 2.
    */
-  readonly multiplier?: number;
+  multiplier?: number;
   /**
-   * Predicate that decides whether the encountered error should trigger another retry.
-   * Returning false stops the retry loop and rethrows the error immediately.
+   * Custom sleep implementation, primarily for testing.
+   * Defaults to a setTimeout-based implementation.
    */
-  readonly shouldRetry?: (error: unknown, context: RetryContext) => boolean;
-  /**
-   * Hook invoked before each retry is scheduled. May perform logging or metrics
-   * and can be asynchronous.
-   */
-  readonly onRetry?: (error: unknown, context: RetryContext) => void | Promise<void>;
-  /**
-   * Custom scheduler used to wait between retries. Useful for testing to avoid real delays.
-   */
-  readonly scheduler?: RetryScheduler;
+  sleep?: (ms: number) => Promise<void>;
 }
 
-/**
- * Function signature for retry schedulers.
- */
-export type RetryScheduler = (delay: number, context: RetryContext) => Promise<void>;
+interface ResolvedRetryOptions {
+  maxRetries: number;
+  initialDelay: number;
+  maxDelay: number;
+  multiplier: number;
+  sleep: (ms: number) => Promise<void>;
+}
 
-/**
- * Default retry configuration used by {@link retryWithBackoff}.
- */
-export const DEFAULT_RETRY_OPTIONS = {
-  maxRetries: 3,
-  initialDelay: 100,
-  maxDelay: 10_000,
-  multiplier: 2,
-} as const satisfies Required<Pick<RetryOptions, "maxRetries" | "initialDelay" | "maxDelay" | "multiplier">>;
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_INITIAL_DELAY = 100;
+const DEFAULT_MAX_DELAY = 10_000;
+const DEFAULT_MULTIPLIER = 2;
 
-const defaultScheduler: RetryScheduler = (delay: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, delay);
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
   });
 
-/**
- * Retries an asynchronous operation using exponential backoff.
- *
- * @typeParam T - Resolved type of the supplied function.
- * @param fn - Function that will be retried until it resolves or retry budget is exhausted.
- * @param options - Optional configuration for delay and retry behaviour.
- * @returns The resolved value from {@link fn}.
- * @throws RangeError - When invalid retry options are provided.
- * @throws unknown - Rethrows the last encountered error when retries are exhausted or suppressed.
- *
- * @example
- * ```ts
- * const result = await retryWithBackoff(
- *   () => fetch("https://api.example.com/data").then((response) => {
- *     if (!response.ok) {
- *       throw new Error("Upstream returned an error");
- *     }
- *     return response.json();
- *   }),
- *   { maxRetries: 5, initialDelay: 250 }
- * );
- * ```
- */
-export async function retryWithBackoff<T>(
-  fn: () => Promise<T>,
-  options: RetryOptions = {},
-): Promise<T> {
-  if (typeof fn !== "function") {
-    throw new TypeError("retryWithBackoff expects a function that returns a Promise.");
+const validateOptions = (options: ResolvedRetryOptions): void => {
+  if (!Number.isInteger(options.maxRetries) || options.maxRetries < 0) {
+    throw new Error("retryWithBackoff: maxRetries must be a non-negative integer.");
   }
 
-  const maxRetries = options.maxRetries ?? DEFAULT_RETRY_OPTIONS.maxRetries;
-  const initialDelay = options.initialDelay ?? DEFAULT_RETRY_OPTIONS.initialDelay;
-  const maxDelay = options.maxDelay ?? DEFAULT_RETRY_OPTIONS.maxDelay;
-  const multiplier = options.multiplier ?? DEFAULT_RETRY_OPTIONS.multiplier;
+  if (!Number.isFinite(options.initialDelay) || options.initialDelay <= 0) {
+    throw new Error("retryWithBackoff: initialDelay must be a positive number.");
+  }
 
-  validateOptions(maxRetries, initialDelay, maxDelay, multiplier);
+  if (!Number.isFinite(options.maxDelay) || options.maxDelay <= 0) {
+    throw new Error("retryWithBackoff: maxDelay must be a positive number.");
+  }
 
-  const shouldRetry = options.shouldRetry ?? (() => true);
-  const scheduler = options.scheduler ?? defaultScheduler;
-  const onRetry = options.onRetry;
+  if (options.initialDelay > options.maxDelay) {
+    throw new Error("retryWithBackoff: maxDelay must be greater than or equal to initialDelay.");
+  }
 
-  let retryCount = 0;
+  if (!Number.isFinite(options.multiplier) || options.multiplier <= 0) {
+    throw new Error("retryWithBackoff: multiplier must be a positive number.");
+  }
 
-  while (true) {
+  if (typeof options.sleep !== "function") {
+    throw new Error("retryWithBackoff: sleep must be a function.");
+  }
+};
+
+const resolveOptions = (options?: RetryOptions): ResolvedRetryOptions => {
+  const resolved: ResolvedRetryOptions = {
+    maxRetries: options?.maxRetries ?? DEFAULT_MAX_RETRIES,
+    initialDelay: options?.initialDelay ?? DEFAULT_INITIAL_DELAY,
+    maxDelay: options?.maxDelay ?? DEFAULT_MAX_DELAY,
+    multiplier: options?.multiplier ?? DEFAULT_MULTIPLIER,
+    sleep: options?.sleep ?? defaultSleep,
+  };
+
+  validateOptions(resolved);
+
+  return resolved;
+};
+
+/**
+ * Retries an asynchronous function using exponential backoff.
+ *
+ * @param fn The asynchronous function to execute. The function is re-invoked on failure.
+ * @param options Optional configuration controlling retry behaviour.
+ * @returns The resolved value of {@link fn} if it eventually succeeds.
+ * @throws The last error thrown by {@link fn} after exhausting all retries.
+ */
+export const retryWithBackoff = async <T>(
+  fn: () => Promise<T>,
+  options?: RetryOptions,
+): Promise<T> => {
+  if (typeof fn !== "function") {
+    throw new TypeError("retryWithBackoff: fn must be a function that returns a Promise.");
+  }
+
+  const config = resolveOptions(options);
+
+  for (let attempt = 0; attempt <= config.maxRetries; attempt++) {
     try {
       return await fn();
     } catch (error) {
-      if (retryCount >= maxRetries) {
+      if (attempt === config.maxRetries) {
         throw error;
       }
 
-      const delay = computeDelay(initialDelay, multiplier, maxDelay, retryCount);
-      const context: RetryContext = {
-        attempt: retryCount + 1,
-        retriesRemaining: maxRetries - retryCount,
-        delay,
-      };
+      const delay = Math.min(
+        config.initialDelay * Math.pow(config.multiplier, attempt),
+        config.maxDelay,
+      );
 
-      if (!shouldRetry(error, context)) {
-        throw error;
-      }
-
-      if (onRetry) {
-        await onRetry(error, context);
-      }
-
-      await scheduler(delay, context);
-      retryCount += 1;
+      await config.sleep(delay);
     }
   }
-}
 
-function computeDelay(initialDelay: number, multiplier: number, maxDelay: number, retryCount: number): number {
-  const exponentialDelay = initialDelay * multiplier ** retryCount;
-  return Math.min(maxDelay, exponentialDelay);
-}
-
-function validateOptions(
-  maxRetries: number,
-  initialDelay: number,
-  maxDelay: number,
-  multiplier: number,
-): void {
-  if (!Number.isInteger(maxRetries) || maxRetries < 0) {
-    throw new RangeError("maxRetries must be a non-negative integer.");
-  }
-
-  if (!Number.isFinite(initialDelay) || initialDelay < 0) {
-    throw new RangeError("initialDelay must be a finite number greater than or equal to 0.");
-  }
-
-  if (!Number.isFinite(maxDelay) || maxDelay < 0) {
-    throw new RangeError("maxDelay must be a finite number greater than or equal to 0.");
-  }
-
-  if (!Number.isFinite(multiplier) || multiplier < 1) {
-    throw new RangeError("multiplier must be a finite number greater than or equal to 1.");
-  }
-}
+  throw new Error("retryWithBackoff: unreachable state encountered.");
+};

@@ -341,14 +341,28 @@ export class Orchestrator {
       const result = await handler(issue);
 
       if (result.success) {
+        const currentIssue = this.queue.getIssue(issue.id);
+
+        if (!currentIssue) {
+          console.log(`   ⚠️  Issue #${issue.id} missing from queue; skipping stage result`);
+          return;
+        }
+
+        if (currentIssue.state !== issue.state) {
+          console.log(
+            `   ⏭️  Stage result ignored for issue #${issue.id}: state changed to ${currentIssue.state.toUpperCase()}`
+          );
+          return;
+        }
+
         console.log(`   ✅ Stage ${issue.state} completed successfully`);
 
         // Log retry success if this was a retry attempt
-        if (issue.metadata.attempts > 0) {
+        if (currentIssue.metadata.attempts > 0) {
           retryLogger.logRetrySuccess({
             issueId: issue.id,
             stage: issue.state,
-            attemptNumber: issue.metadata.attempts,
+            attemptNumber: currentIssue.metadata.attempts,
             duration: result.metadata?.duration
           });
         }
@@ -361,10 +375,37 @@ export class Orchestrator {
           this.queue.updateMetadata(issue.id, result.metadata);
         }
 
+        const preTransitionIssue = this.queue.getIssue(issue.id);
+        if (!preTransitionIssue) {
+          console.log(`   ⚠️  Issue #${issue.id} missing before transition; skipping state update`);
+          return;
+        }
+
+        if (preTransitionIssue.state !== issue.state) {
+          console.log(
+            `   ⏭️  Transition skipped for issue #${issue.id}: state changed to ${preTransitionIssue.state.toUpperCase()}`
+          );
+          return;
+        }
+
         // Transition to next state
         this.queue.updateState(issue.id, result.nextState);
         console.log(`   → Transitioned to: ${result.nextState}`);
       } else {
+        const currentIssue = this.queue.getIssue(issue.id);
+
+        if (!currentIssue) {
+          console.log(`   ⚠️  Issue #${issue.id} missing from queue; skipping stage result`);
+          return;
+        }
+
+        if (currentIssue.state !== issue.state) {
+          console.log(
+            `   ⏭️  Stage failure ignored for issue #${issue.id}: state changed to ${currentIssue.state.toUpperCase()}`
+          );
+          return;
+        }
+
         console.log(`   ❌ Stage ${issue.state} failed: ${result.error}`);
 
         // Update error in metadata AND merge result metadata (for validation findings, etc.)
@@ -431,6 +472,19 @@ export class Orchestrator {
             verifyFindings: updatedIssue?.metadata.verifyFindings,
             reviewFindings: updatedIssue?.metadata.reviewFindings
           });
+
+          const transitionCheckIssue = this.queue.getIssue(issue.id);
+          if (!transitionCheckIssue) {
+            console.log(`   ⚠️  Issue #${issue.id} missing before retry transition; skipping state update`);
+            return;
+          }
+
+          if (transitionCheckIssue.state !== issue.state) {
+            console.log(
+              `   ⏭️  Retry transition skipped for issue #${issue.id}: state changed to ${transitionCheckIssue.state.toUpperCase()}`
+            );
+            return;
+          }
 
           // Transition to retry state
           this.queue.updateState(issue.id, retryState);
@@ -629,6 +683,9 @@ export class Orchestrator {
             // Don't fail the stage - continue to verification
           }
         }
+
+        // Apply Bun-friendly TypeScript configuration fixes
+        await this.fixTypeScriptConfig(projectPath);
       }
 
       return {
@@ -799,6 +856,63 @@ export class Orchestrator {
     // For other structures, try to find directory with package.json
     // For now, just return the parent directory of the first file
     return parts.slice(0, -1).join("/");
+  }
+
+  /**
+   * Fix TypeScript configuration after code generation
+   * Applies Bun-friendly settings to generated tsconfig.json
+   */
+  private async fixTypeScriptConfig(projectPath: string): Promise<void> {
+    const { readFileSync, writeFileSync, existsSync } = await import("node:fs");
+    const { join } = await import("node:path");
+
+    const tsconfigPath = join(process.cwd(), projectPath, "tsconfig.json");
+
+    if (!existsSync(tsconfigPath)) {
+      return;
+    }
+
+    try {
+      console.log(`   🔧 Applying Bun-friendly TypeScript configuration...`);
+
+      const tsconfigContent = readFileSync(tsconfigPath, "utf-8");
+      const tsconfig = JSON.parse(tsconfigContent);
+
+      let modified = false;
+
+      // Fix 1: Change module to ESNext (Bun-compatible)
+      if (tsconfig.compilerOptions?.module === "NodeNext") {
+        tsconfig.compilerOptions.module = "ESNext";
+        modified = true;
+      }
+
+      // Fix 2: Change moduleResolution to Bundler (Bun-compatible)
+      if (tsconfig.compilerOptions?.moduleResolution === "NodeNext") {
+        tsconfig.compilerOptions.moduleResolution = "Bundler";
+        modified = true;
+      }
+
+      // Fix 3: Ensure bun-types is in types array (needed for bun:test imports)
+      if (!tsconfig.compilerOptions) {
+        tsconfig.compilerOptions = {};
+      }
+      if (!Array.isArray(tsconfig.compilerOptions.types)) {
+        tsconfig.compilerOptions.types = ["bun-types"];
+        modified = true;
+      } else if (!tsconfig.compilerOptions.types.includes("bun-types")) {
+        tsconfig.compilerOptions.types.push("bun-types");
+        modified = true;
+      }
+
+      if (modified) {
+        writeFileSync(tsconfigPath, JSON.stringify(tsconfig, null, 2), "utf-8");
+        console.log(`   ✅ TypeScript configuration fixed`);
+      } else {
+        console.log(`   ℹ️  TypeScript configuration already compatible`);
+      }
+    } catch (error) {
+      console.warn(`   ⚠️  Failed to fix TypeScript configuration: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**
@@ -1189,11 +1303,23 @@ export class Orchestrator {
       const branchName = `adls/issue-${issueId}`;
       console.log(`   🌿 Creating branch: ${branchName}`);
 
+      // Get current branch to return to it later if needed
+      const currentBranch = execSync("git branch --show-current", {
+        encoding: "utf-8",
+        stdio: "pipe"
+      }).trim();
+
       // Check if branch exists
       try {
         execSync(`git rev-parse --verify ${branchName}`, { stdio: "pipe" });
-        // Branch exists, delete it
+        // Branch exists, need to delete it
         console.log(`   🗑️  Deleting existing branch: ${branchName}`);
+
+        // If we're on the branch we want to delete, checkout a different branch first
+        if (currentBranch === branchName) {
+          execSync(`git checkout -`, { stdio: "pipe" });
+        }
+
         execSync(`git branch -D ${branchName}`, { stdio: "pipe" });
       } catch {
         // Branch doesn't exist, continue
@@ -1727,6 +1853,120 @@ ${context.prUrl ? "- Manually merge if code looks good" : ""}
   }
 
   /**
+   * Manually retry an issue from the specified stage.
+   * Used when a human edits metadata (plan/code/PR) via dashboard.
+   */
+  async retryIssue(
+    issueId: number,
+    options: {
+      resetToStage?: IssueState;
+      reason?: string;
+      clearFindings?: boolean;
+    } = {}
+  ): Promise<{ success: boolean; message: string; state?: IssueState }> {
+    const issue = this.queue.getIssue(issueId);
+    if (!issue) {
+      return { success: false, message: `Issue #${issueId} not found` };
+    }
+
+    const previousState = issue.state;
+    const targetStage: IssueState = options.resetToStage ?? "ready";
+    const allowedStages: IssueState[] = ["ready", "plan", "implement", "verify", "review", "integrate"];
+
+    if (!allowedStages.includes(targetStage)) {
+      return {
+        success: false,
+        message: `Cannot reset issue to unsupported stage: ${targetStage}`
+      };
+    }
+
+    // Reset attempt counter
+    this.queue.resetAttempts(issueId);
+
+    // Optionally clear previous findings/errors to avoid stale feedback
+    if (options.clearFindings !== false) {
+      this.queue.updateMetadata(issueId, {
+        lastError: undefined,
+        verifyFindings: [],
+        reviewFindings: [],
+        autoMergeError: undefined
+      });
+    }
+
+    // Force state transition (manual override)
+    this.queue.updateState(issueId, targetStage, undefined, { force: true });
+
+    console.log(
+      `   🔁 Manual retry scheduled for issue #${issueId}: ${previousState} → ${targetStage}` +
+      (options.reason ? ` (${options.reason})` : "")
+    );
+
+    return {
+      success: true,
+      message: `Issue reset to ${targetStage}`,
+      state: targetStage
+    };
+  }
+
+  /**
+   * Trigger re-validation (VERIFY stage) after manual file edits.
+   */
+  async revalidateIssue(
+    issueId: number,
+    options: { reason?: string } = {}
+  ): Promise<{ success: boolean; message: string; state?: IssueState }> {
+    return this.retryIssue(issueId, {
+      resetToStage: "verify",
+      reason: options.reason ?? "Manual file edit triggered re-validation"
+    });
+  }
+
+  /**
+   * Update the existing pull request on GitHub after manual metadata edits.
+   */
+  async updatePullRequest(issueId: number): Promise<{ success: boolean; message: string }> {
+    const issue = this.queue.getIssue(issueId);
+    if (!issue) {
+      return { success: false, message: `Issue #${issueId} not found` };
+    }
+
+    const prNumber = issue.metadata.prNumber;
+    const prTitle = issue.metadata.prTitle || `${issue.title} (#${issue.id})`;
+    const prBody = issue.metadata.prBody || `Updated manually via dashboard\n\nCloses #${issue.id}`;
+
+    if (!prNumber) {
+      return { success: false, message: "No pull request associated with this issue" };
+    }
+
+    try {
+      const { execSync } = await import("node:child_process");
+
+      const escapedTitle = prTitle.replace(/"/g, '\\"');
+      const escapedBody = prBody.replace(/"/g, '\\"').replace(/\$/g, '\\$');
+
+      execSync(
+        `gh pr edit ${prNumber} --title "${escapedTitle}" --body "${escapedBody}"`,
+        { stdio: "pipe" }
+      );
+
+      console.log(`   📝 PR #${prNumber} updated via dashboard metadata edit`);
+
+      return {
+        success: true,
+        message: `Pull request #${prNumber} updated`
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`   ❌ Failed to update PR #${prNumber}: ${message}`);
+
+      return {
+        success: false,
+        message: `Failed to update PR: ${message}`
+      };
+    }
+  }
+
+  /**
    * Get orchestrator statistics
    */
   getStats(): {
@@ -1743,7 +1983,8 @@ ${context.prUrl ? "- Manually merge if code looks good" : ""}
 /**
  * CLI entry point
  */
-if (import.meta.main) {
+const meta = import.meta as { main?: boolean };
+if (meta.main) {
   const args = process.argv.slice(2);
 
   const config: OrchestratorConfig = {

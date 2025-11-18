@@ -27,3 +27,4 @@ node_modules/
 **/.agent-loop/
 *.tsbuildinfo
 packages/ai/dist/
+dist/
